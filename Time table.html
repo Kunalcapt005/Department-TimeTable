@@ -1,0 +1,3637 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Computer Application Timetable Manager</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+  <link href="https://cdn.jsdelivr.net/npm/daisyui@4.12.10/dist/full.min.css" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      corePlugins: { preflight: false },
+    }
+  </script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { overflow-x: hidden; }
+    html, body { height: 100%; }
+    body { overflow-x: hidden; width: 100%; font-family: 'DM Sans', system-ui, sans-serif; background: #F0F2F5; }
+    #root { min-height: 100vh; }
+    input[type=number]::-webkit-inner-spin-button,
+    input[type=number]::-webkit-outer-spin-button { opacity: 1; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #EAECF0; }
+    ::-webkit-scrollbar-thumb { background: #C1C7D0; border-radius: 3px; }
+    /* Year tab pills */
+    .year-tab { padding:7px 22px; border-radius:8px; font-weight:700; font-size:14px;
+      border:none; cursor:pointer; font-family:inherit; transition:all .18s; white-space:nowrap; }
+    .year-tab-active { background:#1E40AF; color:#fff; box-shadow:0 2px 8px rgba(30,64,175,0.30); }
+    .year-tab-inactive { background:#fff; color:#6B7280; border:1.5px solid #E5E7EB; }
+    .year-tab-inactive:hover { background:#F5F7FF; color:#1E40AF; border-color:#C7D2FE; }
+    /* Sub-tabs */
+    .sub-tab { padding:10px 18px; border:none; background:transparent; cursor:pointer;
+      font-family:inherit; font-size:13.5px; font-weight:500; white-space:nowrap;
+      color:#9CA3AF; border-bottom:2.5px solid transparent; transition:all .15s; }
+    .sub-tab:hover { color:#374151; }
+    .sub-tab-active { color:#1E40AF !important; font-weight:700; border-bottom-color:#1E40AF !important; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+<script type="text/babel">
+const { useState, useCallback, useMemo } = React;
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   CONSTANTS & HELPERS
+───────────────────────────────────────────────────────────────────────────── */
+const DAYS       = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+const DAY_SHORT  = { Monday:"Mon", Tuesday:"Tue", Wednesday:"Wed", Thursday:"Thu", Friday:"Fri", Saturday:"Sat" };
+const ROMAN      = { "1":"I", "2":"II", "3":"III" };
+const YEAR_LABELS= { "1":"1st Year", "2":"2nd Year", "3":"3rd Year" };
+const TABS       = ["Overview","Subjects","Teachers","Bulk Upload","Time Slots","Sections","Timetable"];
+const uid        = () => Math.random().toString(36).slice(2,9);
+
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   SESSION TYPES
+───────────────────────────────────────────────────────────────────────────── */
+const SESSION_TYPES = [
+  { value:"theory",             label:"Theory",              defaultSpan:1, bg:"#EFF6FF", text:"#1E40AF", border:"#BFDBFE" },
+  { value:"lab",                label:"Lab",                 defaultSpan:2, bg:"#E1F5EE", text:"#0D6B52", border:"#9FE1CB" },
+  { value:"comprehensive_viva", label:"Comprehensive Viva",  defaultSpan:2, bg:"#EEEDFE", text:"#4C44B3", border:"#CECBF6" },
+  { value:"pbl_viva",           label:"PBL / Viva",          defaultSpan:2, bg:"#EEEDFE", text:"#4C44B3", border:"#CECBF6" },
+  { value:"mini_project",       label:"Mini Project Review", defaultSpan:2, bg:"#FDF3E3", text:"#7D4A08", border:"#F5C87A" },
+  { value:"placement_class",    label:"Placement Class",     defaultSpan:1, bg:"#FDEEEA", text:"#8E3519", border:"#F4C0AE" },
+  { value:"lib",                label:"Library",             defaultSpan:1, bg:"#F3F4F6", text:"#374151", border:"#D1D5DB" },
+  { value:"swayam",             label:"SWAYAM / Training",   defaultSpan:1, bg:"#F3F4F6", text:"#374151", border:"#D1D5DB" },
+];
+const SUBJECT_SESSIONS   = ["theory","lab","comprehensive_viva","pbl_viva","mini_project"];
+const STANDALONE_SESSIONS = ["placement_class","lib","swayam"];
+const needsSubject  = t => SUBJECT_SESSIONS.includes(t);
+const getSessionSt  = val => SESSION_TYPES.find(s => s.value===val) || SESSION_TYPES[0];
+/* Initials helper — defined early so exportPDF can use it */
+const _ini = name => {
+  if (!name) return "";
+  return name.trim().replace(/^(Dr\.|Prof\.|Mr\.|Mrs\.|Ms\.|Er\.)\s*/i,"")
+    .split(/\s+/).map(w=>(w[0]||"").toUpperCase()).join("").slice(0,5) || name.slice(0,2).toUpperCase();
+};
+
+const TYPE_LABEL  = { theory:"TBD", practical:"PBD" };
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   SEMESTER HELPERS
+───────────────────────────────────────────────────────────────────────────── */
+const SEMESTER_OPTS = ["Odd", "Even"];
+// Semester number: Year 1 Odd=1, Year 1 Even=2, Year 2 Odd=3 ...
+const getSemesterNum = (yearId, semester) =>
+  (parseInt(yearId) - 1) * 2 + (semester === "Odd" ? 1 : 2);
+
+function SemesterPill({ semester, onChange }) {
+  const [open, setOpen] = useState(false);
+  const isOdd = semester === "Odd";
+  const bg    = isOdd ? "#FDF3E3" : "#EFF6FF";
+  const col   = isOdd ? "#7D4A08" : "#1E40AF";
+  const bdr   = isOdd ? "#F5C87A" : "#BFDBFE";
+  return (
+    <div style={{ position:"relative" }}>
+      <button onClick={() => setOpen(o => !o)} style={{
+        background:bg, color:col, border:`1.5px solid ${bdr}`,
+        borderRadius:9, fontSize:12.5, fontWeight:700, padding:"6px 14px",
+        cursor:"pointer", fontFamily:"inherit", display:"flex", alignItems:"center", gap:7,
+      }}>
+        <span style={{ fontSize:10 }}>{isOdd ? "◑" : "●"}</span>
+        {semester} Semester
+        <span style={{ fontSize:10, opacity:0.7 }}>▾</span>
+      </button>
+      {open && (
+        <div style={{
+          position:"absolute", top:"calc(100% + 6px)", right:0, zIndex:200,
+          background:"#fff", border:"1px solid #E6E3DB", borderRadius:10,
+          boxShadow:"0 4px 16px rgba(0,0,0,0.1)", minWidth:160, overflow:"hidden",
+        }}>
+          {SEMESTER_OPTS.map(opt => (
+            <button key={opt} onClick={() => { onChange(opt); setOpen(false); }} style={{
+              display:"block", width:"100%", textAlign:"left",
+              padding:"10px 16px", fontSize:13.5, fontFamily:"inherit",
+              fontWeight:opt===semester ? 700 : 400,
+              background:opt===semester ? "#F9FAFB" : "#fff",
+              color:opt===semester ? "#1E40AF" : "#111827",
+              border:"none", cursor:"pointer",
+              borderBottom:opt==="Odd" ? "1px solid #F2F1EC" : "none",
+            }}>
+              <span style={{ marginRight:8 }}>{opt === "Odd" ? "◑" : "●"}</span>
+              {opt} Semester
+              {opt === semester && <span style={{ float:"right", color:"#1E40AF" }}>✓</span>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+
+const TYPE_COLORS = {
+  theory:    { bg:"#EFF6FF", text:"#1E40AF", border:"#BFDBFE" },
+  practical: { bg:"#E1F5EE", text:"#0D6B52", border:"#9FE1CB" },
+};
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   COLOUR PALETTES
+───────────────────────────────────────────────────────────────────────────── */
+const PALETTE_KEYS = ["blue","teal","purple","amber","coral"];
+
+const COLOR_PALETTE = {
+  blue:   { bg:"#EFF6FF", text:"#1E40AF", border:"#BFDBFE" },
+  teal:   { bg:"#E1F5EE", text:"#0D6B52", border:"#9FE1CB" },
+  purple: { bg:"#EEEDFE", text:"#4C44B3", border:"#CECBF6" },
+  amber:  { bg:"#FDF3E3", text:"#7D4A08", border:"#F5C87A" },
+  coral:  { bg:"#FDEEEA", text:"#8E3519", border:"#F4C0AE" },
+  gray:   { bg:"#F3F4F6", text:"#374151", border:"#D1D5DB" },
+  warn:   { bg:"#FDF3E3", text:"#7D4A08", border:"#F5C87A" },
+  block:  { bg:"#FDEEEA", text:"#8E3519", border:"#F4C0AE" },
+  ok:     { bg:"#E8F5D8", text:"#356410", border:"#BAD890" },
+};
+
+
+
+
+const makeColorMap = subjects => {
+  const m = {};
+  subjects.forEach((s,i) => { m[s.id] = PALETTE_KEYS[i % PALETTE_KEYS.length]; });
+  return m;
+};
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   DATA MODEL
+───────────────────────────────────────────────────────────────────────────── */
+const makeYear = (subjects=[],timeSlots=[],sections=[],timetable={},teacherSubjectMap={}) =>
+  ({ subjects, timeSlots, sections, timetable, teacherSubjectMap });
+
+const defaultState = {
+  programName: "BCA",
+  academicYear: "2024–2025",
+  semester: "Odd",
+  teachers: [],   // GLOBAL — shared across all years
+  years: {
+    "1": makeYear(),
+    "2": makeYear(),
+    "3": makeYear(),
+  },
+};
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   CONFLICT DETECTION
+   Rules:
+   • A teacher may teach AT MOST 2 sections simultaneously (across any year).
+   • If they are already teaching in ANY other year at this day+slot → block.
+   • If they are teaching 1 section in the SAME year at this day+slot → warn
+     (would become 2, still allowed).
+   • If they are already teaching 2 sections anywhere → block.
+───────────────────────────────────────────────────────────────────────────── */
+const checkTeacherConflict = (allData, currentYearId, currentSecId, day, slotId, teacherId) => {
+  if (!teacherId) return "ok";
+  // Teachers are now GLOBAL — IDs are unique across all years.
+  // Cross-year conflict detection is now exact: same ID = same person.
+  let sameYearCount  = 0;
+  let otherYearCount = 0;
+
+  for (const [yId, yData] of Object.entries(allData.years)) {
+    for (const sec of (yData.sections || [])) {
+      if (yId === currentYearId && sec.id === currentSecId) continue;
+      const cell = yData.timetable?.[sec.id]?.[day]?.[slotId];
+      if (!cell || cell.teacherId !== teacherId) continue;
+      if (yId === currentYearId) sameYearCount++;
+      else                       otherYearCount++;
+    }
+  }
+
+  if (otherYearCount >= 1) return "block-other-year";
+  if (sameYearCount >= 2)  return "block";
+  if (sameYearCount === 1) return "warn";
+  return "ok";
+};
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   HOURS HELPERS
+───────────────────────────────────────────────────────────────────────────── */
+const getScheduledHours = (yearData, secId, subjectId) => {
+  const sub = yearData.subjects.find(s => s.id === subjectId);
+  if (!sub) return 0;
+  let hours = 0;
+  for (const day of DAYS) {
+    for (const slot of yearData.timeSlots) {
+      const tt = yearData.timetable;
+      const c  = tt && tt[secId] && tt[secId][day] && tt[secId][day][slot.id];
+      if (!c || c.subjectId !== subjectId || !c.isPrimary) continue;
+      hours += c.spanCount || (sub.type === "practical" ? 2 : 1);
+    }
+  }
+  return hours;
+};
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   PDF EXPORT  (jsPDF — B&W A4 portrait)
+───────────────────────────────────────────────────────────────────────────── */
+const exportPDF = (data, yearData, yearId) => {
+  if (!window.jspdf) { alert("PDF library not loaded — please refresh the page."); return; }
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation:"portrait", unit:"mm", format:"a4" });
+  const PW=210, PH=297, MG=8, CW=PW-MG*2;
+  const programName = data.programName||"BCA";
+  const roman       = ROMAN[yearId];
+  const DLIST = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+  const DSHORT = { Monday:"MON",Tuesday:"TUE",Wednesday:"WED",Thursday:"THU",Friday:"FRI",Saturday:"SAT" };
+  const slots  = yearData.timeSlots;
+  const nSlots = slots.length;
+  const DAY_COL = 13;
+  const SLOT_W  = nSlots>0 ? (CW-DAY_COL)/nSlots : 20;
+  const HDR_H=9, ROW_H=17;
+  const gr = n => doc.setFillColor(n,n,n);
+  const bd = () => { doc.setDrawColor(170,170,170); doc.setLineWidth(0.25); };
+
+  yearData.sections.forEach((sec,secIdx) => {
+    if (secIdx>0) doc.addPage();
+    let y = MG;
+
+    /* header */
+    doc.setFont("helvetica","bold"); doc.setFontSize(11); doc.setTextColor(0,0,0);
+    doc.text(`${programName} ${roman} SEC '${sec.name}'`, PW/2, y+6, {align:"center"});
+    y += 13;
+
+    if (nSlots>0) {
+      bd();
+      /* TIME header row */
+      gr(225); doc.rect(MG,y,DAY_COL,HDR_H,"FD");
+      doc.setFont("helvetica","bold"); doc.setFontSize(6); doc.setTextColor(0,0,0);
+      doc.text("TIME", MG+DAY_COL/2, y+HDR_H/2+1, {align:"center"});
+      slots.forEach((slot,i) => {
+        const x = MG+DAY_COL+i*SLOT_W;
+        gr(225); doc.rect(x,y,SLOT_W,HDR_H,"FD");
+        doc.setFont("helvetica","bold"); doc.setFontSize(5); doc.setTextColor(0,0,0);
+        doc.text(slot.startTime, x+SLOT_W/2, y+3.5, {align:"center"});
+        doc.text(slot.endTime,   x+SLOT_W/2, y+7.2, {align:"center"});
+      });
+      y += HDR_H;
+
+      /* Day rows */
+      DLIST.forEach(day => {
+        gr(240); doc.rect(MG,y,DAY_COL,ROW_H,"FD");
+        doc.setFont("helvetica","bold"); doc.setFontSize(6); doc.setTextColor(0,0,0);
+        doc.text(DSHORT[day]||day.slice(0,3).toUpperCase(), MG+DAY_COL/2, y+ROW_H/2+1, {align:"center"});
+
+        const skipSet = new Set();
+        let slotX = MG+DAY_COL;
+        slots.forEach((slot,idx) => {
+          if (skipSet.has(slot.id)) { slotX+=SLOT_W; return; }
+          const tt   = yearData.timetable;
+          const cell = tt&&tt[sec.id]&&tt[sec.id][day]&&tt[sec.id][day][slot.id]||null;
+          if (cell&&cell.isContinued) { slotX+=SLOT_W; return; }
+          const span  = cell&&cell.isPrimary&&cell.spanCount ? cell.spanCount : 1;
+          const cellW = span*SLOT_W;
+          for (let k=1;k<span;k++) { if(slots[idx+k]) skipSet.add(slots[idx+k].id); }
+
+          if (cell&&(cell.subjectId||cell.sessionType)) { gr(246); } else { gr(255); }
+          doc.rect(slotX,y,cellW,ROW_H,"FD");
+          doc.setTextColor(0,0,0);
+          const cx = slotX+cellW/2;
+
+          if (cell&&cell.subjectId) {
+            const sub = yearData.subjects.find(s=>s.id===cell.subjectId);
+            const tch = (data.teachers||[]).find(t=>t.id===cell.teacherId);
+            const st  = SESSION_TYPES.find(s=>s.value===(cell.sessionType||"theory"));
+            let ty = y+4.5;
+            if(sub){ doc.setFont("helvetica","bold"); doc.setFontSize(6.5); doc.text(sub.code,cx,ty,{align:"center"}); ty+=4; }
+            if(tch){ doc.setFont("helvetica","normal"); doc.setFontSize(5.5); doc.text(_ini(tch.name),cx,ty,{align:"center"}); ty+=3.5; }
+            if(st&&st.value!=="theory"){ doc.setFontSize(5); const lbl=st.label.length>16?st.label.slice(0,15)+"\u2026":st.label; doc.text(lbl,cx,ty,{align:"center",maxWidth:cellW-1}); }
+          } else if(cell&&!cell.subjectId&&cell.sessionType) {
+            const st = SESSION_TYPES.find(s=>s.value===cell.sessionType);
+            doc.setFont("helvetica","bold"); doc.setFontSize(5.5);
+            doc.text(st?st.label:cell.sessionType, cx, y+ROW_H/2+1, {align:"center",maxWidth:cellW-1});
+          }
+          slotX += cellW;
+        });
+        y += ROW_H;
+      });
+      y += 5;
+    }
+
+    /* CC block */
+    const ccs = sec.coordinators||[];
+    if(ccs.length>0){
+      doc.setFont("helvetica","bold"); doc.setFontSize(8); doc.setTextColor(0,0,0);
+      ccs.forEach((cc,i)=>{
+        const tch = (data.teachers||[]).find(t=>t.id===cc.teacherId);
+        if(!tch) return;
+        doc.text(`${tch.name.toUpperCase()}  ( +91 ${cc.contact} )`, PW/2, y+5, {align:"center"});
+        y += 6;
+        if(i<ccs.length-1){ doc.setFont("helvetica","normal"); doc.setFontSize(7); doc.text("&",PW/2,y+3,{align:"center"}); doc.setFont("helvetica","bold"); doc.setFontSize(8); y+=5; }
+      });
+      y += 4;
+    }
+
+    /* Subject–Faculty table */
+    if(yearData.subjects.length>0){
+      if(y+(yearData.subjects.length+1)*8>PH-MG){ doc.addPage(); y=MG; }
+      const C1=22,C2=102,C3=CW-C1-C2,TH=7.5;
+      gr(210); bd();
+      doc.rect(MG,y,C1,TH,"FD"); doc.rect(MG+C1,y,C2,TH,"FD"); doc.rect(MG+C1+C2,y,C3,TH,"FD");
+      doc.setFont("helvetica","bold"); doc.setFontSize(7); doc.setTextColor(0,0,0);
+      doc.text("Code",MG+2,y+5); doc.text("Title",MG+C1+2,y+5); doc.text("Faculty",MG+C1+C2+2,y+5);
+      y += TH;
+      yearData.subjects.forEach((sub,i)=>{
+        if(y+TH>PH-MG){ doc.addPage(); y=MG; }
+        const fl=i%2===0?255:248; gr(fl);
+        doc.rect(MG,y,C1,TH,"FD"); doc.rect(MG+C1,y,C2,TH,"FD"); doc.rect(MG+C1+C2,y,C3,TH,"FD");
+        const fac = (data.teachers||[]).filter(t=>(data.years[yearId]?.teacherSubjectMap?.[t.id]||[]).includes(sub.id)).map(t=>t.name).join(" / ");
+        doc.setFont("helvetica","bold"); doc.setFontSize(6.5); doc.setTextColor(0,0,0); doc.text(sub.code,MG+2,y+5);
+        doc.setFont("helvetica","normal");
+        doc.text(sub.name.length>44?sub.name.slice(0,43)+"\u2026":sub.name, MG+C1+2, y+5);
+        doc.text(fac.length>34?fac.slice(0,33)+"\u2026":fac, MG+C1+C2+2, y+5);
+        y += TH;
+      });
+    }
+  });
+
+  doc.save(`Timetable_${programName.replace(/[^a-zA-Z0-9]/g,"_")}_Year${yearId}.pdf`);
+};
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   PRIMITIVE UI COMPONENTS
+───────────────────────────────────────────────────────────────────────────── */
+function Badge({ colorKey = "gray", children }) {
+  const c = COLOR_PALETTE[colorKey] || COLOR_PALETTE.gray;
+  return (
+    <span style={{
+      display:"inline-block", background:c.bg, color:c.text,
+      border:`1px solid ${c.border}`, borderRadius:6,
+      fontSize:11.5, fontWeight:700, padding:"2px 9px", whiteSpace:"nowrap",
+      letterSpacing:"0.1px",
+    }}>{children}</span>
+  );
+}
+
+function TypePill({ type }) {
+  const base = TYPE_COLORS[type] || TYPE_COLORS.theory;
+  return (
+    <span style={{
+      display:"inline-flex", alignItems:"center",
+      background:base.bg, color:base.text, border:`1px solid ${base.border}`,
+      borderRadius:5, fontSize:10, fontWeight:800, padding:"2px 7px",
+      letterSpacing:"0.3px",
+    }}>{TYPE_LABEL[type] || "TBD"}</span>
+  );
+}
+
+function Input({ value, onChange, placeholder, style = {}, type = "text" }) {
+  return (
+    <input type={type} value={value} onChange={e => onChange(e.target.value)}
+      placeholder={placeholder}
+      style={{
+        width:"100%", boxSizing:"border-box", padding:"9px 13px",
+        border:"1.5px solid #D1D5DB", borderRadius:8, fontSize:13.5,
+        background:"#fff", color:"#111827", outline:"none",
+        fontFamily:"inherit", transition:"border-color .15s",
+        ...style,
+      }}
+    />
+  );
+}
+
+function AppSelect({ value, onChange, children, style = {}, disabled = false }) {
+  return (
+    <select value={value} onChange={e => onChange(e.target.value)} disabled={disabled}
+      style={{
+        padding:"9px 13px", border:"1.5px solid #D1D5DB", borderRadius:8,
+        fontSize:13.5, background:"#fff", color: disabled ? "#9CA3AF" : "#111827",
+        outline:"none", cursor: disabled ? "not-allowed" : "pointer",
+        fontFamily:"inherit", width:"100%", ...style,
+      }}
+    >{children}</select>
+  );
+}
+
+function Btn({ onClick, children, variant = "default", size = "md", disabled = false, title }) {
+  const V = {
+    default: { bg:"#fff",      fg:"#374151", bd:"1.5px solid #D1D5DB", hover:"#F9FAFB" },
+    primary: { bg:"#1E40AF",   fg:"#fff",    bd:"none",                 hover:"#1D3FAA" },
+    danger:  { bg:"#FEF2F2",   fg:"#B91C1C", bd:"1.5px solid #FECACA",  hover:"#FEE2E2" },
+    success: { bg:"#F0FDF4",   fg:"#166534", bd:"1.5px solid #BBF7D0",  hover:"#DCFCE7" },
+    warn:    { bg:"#FFFBEB",   fg:"#92400E", bd:"1.5px solid #FDE68A",  hover:"#FEF3C7" },
+    neutral: { bg:"#F3F4F6",   fg:"#374151", bd:"1.5px solid #D1D5DB",  hover:"#E5E7EB" },
+  };
+  const s = V[variant] || V.default;
+  return (
+    <button onClick={disabled ? undefined : onClick} title={title}
+      style={{
+        cursor: disabled ? "not-allowed" : "pointer",
+        background: s.bg, color: s.fg, border: s.bd,
+        borderRadius: 8, fontFamily: "inherit", fontWeight: 700,
+        fontSize: size === "sm" ? 12 : 13.5,
+        padding: size === "sm" ? "5px 13px" : "9px 20px",
+        opacity: disabled ? 0.45 : 1,
+        transition: "all .15s", whiteSpace: "nowrap", lineHeight: 1.4,
+      }}
+    >{children}</button>
+  );
+}
+
+function Card({ children, style = {} }) {
+  return (
+    <div style={{
+      background:"#fff", borderRadius:14,
+      padding:"1.5rem 1.75rem",
+      boxShadow:"0 1px 3px rgba(0,0,0,0.07), 0 4px 16px rgba(0,0,0,0.04)",
+      border:"1px solid #E9EBF0",
+      ...style,
+    }}>{children}</div>
+  );
+}
+
+function SectionHeader({ title, subtitle, action }) {
+  return (
+    <div style={{ display:"flex", alignItems:"flex-start", justifyContent:"space-between", marginBottom:20 }}>
+      <div>
+        <h3 style={{ margin:0, fontSize:15.5, fontWeight:800, color:"#111827", letterSpacing:"-0.3px", lineHeight:1.2 }}>
+          {title}
+        </h3>
+        {subtitle && (
+          <p style={{ margin:"5px 0 0", fontSize:12.5, color:"#9CA3AF", lineHeight:1.5 }}>{subtitle}</p>
+        )}
+      </div>
+      {action}
+    </div>
+  );
+}
+
+function AlertBox({ type, message }) {
+  const S = {
+    warn:  { bg:"#FFFBEB", text:"#92400E", bd:"#FDE68A", icon:"!" },
+    block: { bg:"#FEF2F2", text:"#B91C1C", bd:"#FECACA", icon:"×" },
+    info:  { bg:"#EFF6FF", text:"#1E40AF", bd:"#BFDBFE", icon:"i" },
+    ok:    { bg:"#F0FDF4", text:"#166534", bd:"#BBF7D0", icon:"✓" },
+  }[type] || { bg:"#EFF6FF", text:"#1E40AF", bd:"#BFDBFE", icon:"i" };
+  return (
+    <div style={{
+      background:S.bg, color:S.text, border:`1px solid ${S.bd}`,
+      borderRadius:9, padding:"10px 14px", fontSize:13, marginTop:12,
+      display:"flex", gap:10, alignItems:"flex-start", lineHeight:1.6,
+    }}>
+      <span style={{ fontWeight:900, fontSize:13, flexShrink:0, marginTop:1 }}>{S.icon}</span>
+      <span>{message}</span>
+    </div>
+  );
+}
+
+function FieldLabel({ children, required }) {
+  return (
+    <label style={{ fontSize:12, color:"#6B7280", display:"block", marginBottom:6, fontWeight:700, letterSpacing:"0.2px" }}>
+      {children}{required && <span style={{ color:"#DC2626", marginLeft:2 }}>*</span>}
+    </label>
+  );
+}
+
+
+function StatCard({ label, count, color, onClick }) {
+  const [hov, setHov] = React.useState(false);
+  return (
+    <div onClick={onClick}
+      onMouseEnter={() => setHov(true)} onMouseLeave={() => setHov(false)}
+      style={{
+        background:"#fff", borderRadius:12, padding:"1.1rem 1.4rem", cursor:"pointer",
+        border:`1px solid ${hov ? "#C7D2FE" : "#E9EBF0"}`,
+        boxShadow: hov ? "0 4px 16px rgba(30,64,175,0.12)" : "0 1px 3px rgba(0,0,0,0.06)",
+        transform: hov ? "translateY(-2px)" : "none", transition:"all .15s",
+      }}>
+      <p style={{ margin:"0 0 8px", fontSize:11, color:"#9CA3AF", fontWeight:700, letterSpacing:"0.5px", textTransform:"uppercase" }}>
+        {label}
+      </p>
+      <p style={{ margin:0, fontSize:32, fontWeight:900, color, letterSpacing:"-2px", lineHeight:1 }}>
+        {count}
+      </p>
+    </div>
+  );
+}
+
+function EmptyState({ message }) {
+  return (
+    <p style={{ color:"#D1D5DB", textAlign:"center", padding:"2.5rem 0", fontSize:13.5, margin:0, lineHeight:1.6 }}>
+      {message}
+    </p>
+  );
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   MAIN APP
+───────────────────────────────────────────────────────────────────────────── */
+function TimetableApp() {
+  const [data,        setData       ] = useState(defaultState);
+  const [activeYear,  setActiveYear ] = useState("1");
+  const [activeTab,   setActiveTab  ] = useState(0);
+  const [activeSec,   setActiveSec  ] = useState({});
+  const [editingCell, setEditingCell] = useState(null);
+  const [cellDraft,   setCellDraft  ] = useState({ sessionType:"theory", subjectId:"", teacherId:"", spanCount:1 });
+  const [conflict,    setConflict   ] = useState("ok");
+  const [hoursAlert,  setHoursAlert ] = useState(null);
+
+
+  const yearData   = data.years[activeYear];
+  const colorMap   = useMemo(() => makeColorMap(yearData.subjects), [yearData.subjects]);
+  const currentSec = activeSec[activeYear] || (yearData.sections[0] ? yearData.sections[0].id : null);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchOpen,  setSearchOpen ] = useState(false);
+
+  const updateGlobal   = useCallback((k, v) => setData(d => ({...d, [k]:v})), []);
+  const updateTeachers = useCallback(fn => setData(d => ({...d, teachers: fn(d.teachers)})), []);
+  const updateYear     = useCallback((yId, k, v) => setData(d => ({
+    ...d, years:{ ...d.years, [yId]:{ ...d.years[yId], [k]:v } },
+  })), []);
+  // updateAllYears: bulk-import subjects to all years (teachers are now global)
+  const updateAllYears = useCallback((buildSubjects) => setData(d => {
+    const newYears = {};
+    for (const yId of ["1","2","3"]) {
+      const yr = d.years[yId];
+      newYears[yId] = { ...yr, subjects: buildSubjects(yr) };
+    }
+    return { ...d, years: newYears };
+  }), []);
+
+  /* ── Global search results ── */
+  const searchResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    const results = [];
+    for (const [yId, yData] of Object.entries(data.years)) {
+      (yData.subjects||[]).forEach(s => {
+        if (s.name.toLowerCase().includes(q) || s.code.toLowerCase().includes(q)) {
+          results.push({ type:"subject", yearId:yId, item:s });
+        }
+      });
+      (data.teachers||[]).forEach(t => {
+        if (t.name.toLowerCase().includes(q)) {
+          results.push({ type:"teacher", yearId:yId, item:t, subjects:(yData.subjects||[]) });
+        }
+      });
+    }
+    return results;
+  }, [searchQuery, data.years]);
+
+  const getCell = (yId, secId, day, slotId) => {
+    const t = data.years[yId] && data.years[yId].timetable;
+    return (t && t[secId] && t[secId][day] && t[secId][day][slotId]) || null;
+  };
+
+  const setCell = useCallback((yId, secId, day, slotId, val) => setData(d => {
+    const yr = d.years[yId];
+    const secTT  = yr.timetable[secId] || {};
+    const dayTT  = secTT[day] || {};
+    const newDay = { ...dayTT, [slotId]: val };
+    return {
+      ...d, years:{ ...d.years, [yId]:{ ...yr, timetable:{
+        ...yr.timetable, [secId]:{ ...secTT, [day]:newDay }
+      }}}
+    };
+  }), []);
+
+  /* ── Bulk-apply AI-generated assignments in one atomic setData call ── */
+  const applyAITimetable = useCallback((yearId, secId, assignments) => {
+    setData(d => {
+      const yr = d.years[yearId];
+      const newTT = { ...yr.timetable };
+      // clear existing cells for this section only
+      const secTT = {};
+      DAYS.forEach(day => { secTT[day] = {}; });
+      assignments.forEach(({ day, slotId, subjectId, teacherId, sessionType, spanCount }) => {
+        const sc   = spanCount || 1;
+        const sub  = yr.subjects.find(s => s.id === subjectId);
+        const tch  = (d.teachers||[]).find(t => t.id === teacherId);
+        const slotIdx = yr.timeSlots.findIndex(s => s.id === slotId);
+        if (slotIdx === -1) return;
+        secTT[day] = secTT[day] || {};
+        secTT[day][slotId] = {
+          sessionType, subjectId: subjectId||null, teacherId: teacherId||null,
+          subjectCode: sub ? sub.code : "",
+          teacherShort: tch ? _ini(tch.name) : "",
+          spanCount: sc, isPrimary: true, isContinued: false,
+        };
+        for (let i = 1; i < sc; i++) {
+          const cs = yr.timeSlots[slotIdx + i];
+          if (cs) secTT[day][cs.id] = {
+            sessionType, subjectId: subjectId||null, teacherId: teacherId||null,
+            spanCount: 1, isPrimary: false, isContinued: true, primarySlotId: slotId,
+          };
+        }
+      });
+      newTT[secId] = secTT;
+      return { ...d, years: { ...d.years, [yearId]: { ...yr, timetable: newTT } } };
+    });
+  }, []);
+
+  const switchYear = yr => { setActiveYear(yr); setActiveTab(0); setEditingCell(null); };
+  const switchTab  = i  => { setActiveTab(i);   setEditingCell(null); };
+
+  return (
+
+      <div style={{
+        fontFamily:"'DM Sans',system-ui,sans-serif",
+        color:"#111827",
+        background:"#F0F2F5",
+        minHeight:"100vh", overflowX:"hidden", width:"100%",
+        paddingBottom:60,
+      }}>
+
+        {/* ── Header ── */}
+        <div style={{
+          background:"#1E40AF",
+          padding:"14px 32px", display:"flex", alignItems:"center",
+          justifyContent:"space-between", flexWrap:"wrap", gap:12,
+          boxShadow:"0 2px 12px rgba(30,64,175,0.35)",
+          position:"sticky", top:0, zIndex:100, width:"100%",
+        }}>
+          <div style={{ display:"flex", alignItems:"center", gap:16 }}>
+            <div style={{
+              width:40, height:40, borderRadius:10, background:"rgba(255,255,255,0.15)",
+              display:"flex", alignItems:"center", justifyContent:"center",
+              fontSize:13, fontWeight:900, color:"#fff", flexShrink:0,
+              border:"1.5px solid rgba(255,255,255,0.3)", letterSpacing:"-0.5px",
+            }}>CA</div>
+            <div>
+              <div style={{ fontWeight:800, fontSize:17, letterSpacing:"-0.3px", lineHeight:1.1, color:"#fff" }}>
+                Timetable Manager
+              </div>
+              <div style={{ fontSize:12, color:"rgba(255,255,255,0.65)", marginTop:3, fontWeight:500 }}>
+                Department of Computer Applications
+              </div>
+            </div>
+          </div>
+
+          {/* ── Global Search ── */}
+          <div style={{ position:"relative", flexShrink:0 }}>
+            <div style={{ display:"flex", alignItems:"center", gap:8,
+              background:"rgba(255,255,255,0.15)", border:"1.5px solid rgba(255,255,255,0.25)",
+              borderRadius:10, padding:"8px 14px", width:260,
+              boxShadow: searchOpen ? "0 0 0 3px rgba(255,255,255,0.20)" : "none",
+              borderColor: searchOpen ? "rgba(255,255,255,0.5)" : "rgba(255,255,255,0.25)",
+              transition:"all .15s",
+            }}>
+              <span style={{ fontSize:12, opacity:0.6, fontWeight:700, color:"#fff" }}>Search</span>
+              <input
+                value={searchQuery}
+                onChange={e => { setSearchQuery(e.target.value); setSearchOpen(true); }}
+                onFocus={() => setSearchOpen(true)}
+                onBlur={() => setTimeout(() => setSearchOpen(false), 180)}
+                placeholder="subjects or teachers…"
+                style={{ border:"none", background:"transparent", outline:"none",
+                  fontSize:13.5, fontFamily:"inherit", color:"#fff", width:"100%",
+                }}
+              />
+              {searchQuery && (
+                <button onClick={() => { setSearchQuery(""); setSearchOpen(false); }}
+                  style={{ background:"none", border:"none", cursor:"pointer", fontSize:14, color:"#aaa", padding:0, lineHeight:1 }}>✕</button>
+              )}
+            </div>
+
+            {/* Search results dropdown */}
+            {searchOpen && searchQuery.trim() && (
+              <div style={{
+                position:"absolute", top:"calc(100% + 8px)", right:0, zIndex:300,
+                background:"#fff", border:"1px solid #E6E3DB", borderRadius:12,
+                boxShadow:"0 8px 24px rgba(0,0,0,0.12)", minWidth:340, maxHeight:380,
+                overflowY:"auto",
+              }}>
+                {searchResults.length === 0 ? (
+                  <div style={{ padding:"24px 20px", textAlign:"center", color:"#aaa", fontSize:13 }}>
+                    No results for "{searchQuery}"
+                  </div>
+                ) : (
+                  <div>
+                    <div style={{ padding:"10px 16px 6px", fontSize:11, fontWeight:700, color:"#aaa", letterSpacing:"0.4px", textTransform:"uppercase", borderBottom:"1px solid #F2F1EC" }}>
+                      {searchResults.length} result{searchResults.length !== 1 ? "s" : ""}
+                    </div>
+                    {searchResults.map((r, idx) => {
+                      const isSubject = r.type === "subject";
+                      const yearLabel = YEAR_LABELS[r.yearId];
+                      const c = isSubject ? COLOR_PALETTE[PALETTE_KEYS[0]] : COLOR_PALETTE.teal;
+                      return (
+                        <div key={idx} style={{
+                          padding:"11px 16px", borderBottom:"1px solid #F5F3EC",
+                          display:"flex", alignItems:"center", gap:12, cursor:"default",
+                        }}>
+                          <div style={{
+                            width:34, height:34, borderRadius:9, flexShrink:0,
+                            background: isSubject ? "#EFF6FF" : "#E1F5EE",
+                            display:"flex", alignItems:"center", justifyContent:"center",
+                            fontSize:11, fontWeight:900,
+                            color: isSubject ? "#1E40AF" : "#0D6B52",
+                          }}>{isSubject ? "SUB" : "TCH"}</div>
+                          <div style={{ flex:1, minWidth:0 }}>
+                            <div style={{ fontWeight:700, fontSize:13.5, color:"#111", whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
+                              {isSubject ? r.item.name : r.item.name}
+                            </div>
+                            <div style={{ fontSize:11.5, color:"#888", marginTop:2, display:"flex", gap:6, alignItems:"center" }}>
+                              <span style={{ fontWeight:700, color:"#1E40AF" }}>{yearLabel}</span>
+                              <span>·</span>
+                              <span>{isSubject ? r.item.code : (
+                                (r.subjects.filter(s => (data.years[r.yearId]?.teacherSubjectMap?.[r.item.id]||[]).includes(s.id)).map(s=>s.name).join(", ") || "No subjects")
+                              )}</span>
+                            </div>
+                          </div>
+                          <span style={{
+                            fontSize:10.5, fontWeight:700, padding:"2px 8px", borderRadius:6,
+                            background: isSubject ? "#EFF6FF" : "#E1F5EE",
+                            color: isSubject ? "#1E40AF" : "#0D6B52",
+                            border: "1px solid " + (isSubject ? "#BFDBFE" : "#9FE1CB"),
+                            flexShrink:0,
+                          }}>{isSubject ? "Subject" : "Teacher"}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+        </div>{/* end header */}
+
+        <div style={{ maxWidth:1100, margin:"0 auto", padding:"0 24px" }}>
+
+          {/* ── Year Tabs ── */}
+          <div style={{ display:"flex", gap:8, padding:"16px 0 14px", alignItems:"center" }}>
+            {["1","2","3"].map(yr => (
+              <button key={yr} onClick={() => switchYear(yr)}
+                className={activeYear===yr ? "year-tab year-tab-active" : "year-tab year-tab-inactive"}
+              >{YEAR_LABELS[yr]}</button>
+            ))}
+          </div>
+
+          {/* ── Sub-tabs ── */}
+          <div style={{
+            display:"flex", overflowX:"auto", borderBottom:"2px solid #E5E7EB",
+            marginBottom:28, background:"#fff", borderRadius:"10px 10px 0 0",
+            padding:"0 4px", boxShadow:"0 1px 3px rgba(0,0,0,0.05)",
+          }}>
+            {TABS.map((tab, i) => (
+              <button key={tab} onClick={() => switchTab(i)}
+                className={activeTab===i ? "sub-tab sub-tab-active" : "sub-tab"}
+              >{tab}</button>
+            ))}
+          </div>
+
+          {/* ── Tab Content ── */}
+          {activeTab===0 && (
+            <OverviewTab
+              data={data} yearData={yearData} yearId={activeYear}
+              updateGlobal={updateGlobal} setActiveTab={switchTab} colorMap={colorMap}
+            />
+          )}
+          {activeTab===1 && (
+            <SubjectsTab data={data} yearData={yearData} yearId={activeYear} updateYear={updateYear} />
+          )}
+          {activeTab===2 && (
+            <TeachersTab data={data} yearData={yearData} yearId={activeYear} updateYear={updateYear} updateTeachers={updateTeachers} />
+          )}
+          {activeTab===3 && (
+            <BulkUploadTab yearData={yearData} yearId={activeYear} updateYear={updateYear} data={data} updateTeachers={updateTeachers} />
+          )}
+          {activeTab===4 && (
+            <TimeSlotsTab yearData={yearData} yearId={activeYear} updateYear={updateYear} />
+          )}
+          {activeTab===5 && (
+            <SectionsTab data={data} yearData={yearData} yearId={activeYear} updateYear={updateYear} />
+          )}
+          {activeTab===6 && (
+            <TimetableTab
+              data={data} yearData={yearData} yearId={activeYear}
+              semester={data.semester}
+              currentSec={currentSec}
+              setActiveSec={id => setActiveSec(s => ({...s, [activeYear]:id}))}
+              editingCell={editingCell} setEditingCell={setEditingCell}
+              cellDraft={cellDraft} setCellDraft={setCellDraft}
+              conflict={conflict} setConflict={setConflict}
+              hoursAlert={hoursAlert} setHoursAlert={setHoursAlert}
+              getCell={getCell} setCell={setCell} colorMap={colorMap}
+              applyAITimetable={applyAITimetable}
+            />
+          )}
+        </div>
+      </div>
+
+  );
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   OVERVIEW TAB
+───────────────────────────────────────────────────────────────────────────── */
+function OverviewTab({ data, yearData, yearId, updateGlobal, setActiveTab, colorMap }) {
+  return (
+    <div style={{ display:"flex", flexDirection:"column", gap:24 }}>
+      <Card>
+        <SectionHeader title="Academic Information" subtitle="Global settings applied across all years and sections" />
+        <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:18, maxWidth:500 }}>
+          <div>
+            <FieldLabel>Academic Year</FieldLabel>
+            <Input value={data.academicYear} onChange={v => updateGlobal("academicYear", v)} placeholder="e.g. 2024–2025" />
+          </div>
+          <div>
+            <FieldLabel>Semester</FieldLabel>
+            <AppSelect value={data.semester} onChange={v => updateGlobal("semester", v)} style={{ width:"100%" }}>
+              <option value="Odd">Odd Semester</option>
+              <option value="Even">Even Semester</option>
+            </AppSelect>
+          </div>
+        </div>
+      </Card>
+
+      <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(190px,1fr))", gap:16 }}>
+        {[
+          { label:"Subjects",   count:yearData.subjects.length,  tab:1, color:"#1E40AF" },
+          { label:"Teachers",   count:(data.teachers||[]).length, tab:2, color:"#0D6B52" },
+          { label:"Time Slots", count:yearData.timeSlots.length, tab:4, color:"#7D4A08" },
+          { label:"Sections",   count:yearData.sections.length,  tab:5, color:"#4C44B3" },
+        ].map(({ label, count, tab, color }) => (
+          <StatCard key={label} label={label} count={count} color={color} onClick={() => setActiveTab(tab)} />
+        ))}
+      </div>
+
+      {yearData.subjects.length > 0 ? (
+        <Card>
+          <SectionHeader
+            title="Subject Overview"
+            subtitle={`${yearData.subjects.length} subject${yearData.subjects.length !== 1 ? "s" : ""} configured for ${YEAR_LABELS[yearId]}`}
+          />
+          <div>
+            {yearData.subjects.map((s, i) => {
+              const assigned = (data.teachers||[]).filter(t=>(yearData.teacherSubjectMap?.[t.id]||[]).includes(s.id));
+              const colKey   = colorMap[s.id];
+              return (
+                <div key={s.id} style={{
+                  display:"flex", alignItems:"center", justifyContent:"space-between",
+                  padding:"13px 0",
+                  borderBottom:i < yearData.subjects.length - 1 ? "1px solid #F2F1EC" : "none",
+                  flexWrap:"wrap", gap:8,
+                }}>
+                  <div style={{ display:"flex", alignItems:"center", gap:12, flexWrap:"wrap" }}>
+                    <Badge colorKey={colKey} subjectIndex={i}>{s.code}</Badge>
+                    <span style={{ fontSize:14.5, fontWeight:600, color:"#111" }}>{s.name}</span>
+                    <TypePill type={s.type} />
+                  </div>
+                  <div style={{ display:"flex", gap:8, alignItems:"center" }}>
+                    <span style={{ fontSize:12, color:"#999", fontWeight:500 }}>
+                      {s.hoursPerWeek}h / week
+                      {s.type === "practical" && <span style={{ marginLeft:4, color:"#0D6B52", fontWeight:700 }}>(2h blocks)</span>}
+                    </span>
+                    {assigned.length === 0
+                      ? <Badge colorKey="coral">Unassigned</Badge>
+                      : assigned.map(t => <Badge key={t.id} colorKey="teal">{getInitials(t.name)}</Badge>)}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      ) : (
+        <Card>
+          <EmptyState message="No subjects configured for this year. Switch to the Subjects tab to get started." />
+        </Card>
+      )}
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   SUBJECTS TAB
+───────────────────────────────────────────────────────────────────────────── */
+function SubjectsTab({ data, yearData, yearId, updateYear }) {
+  const [draft,  setDraft ] = useState({ name:"", code:"", hoursPerWeek:3, type:"theory" });
+  const [editId, setEditId] = useState(null);
+
+  const save = () => {
+    if (!draft.name.trim() || !draft.code.trim()) return;
+    if (editId) {
+      updateYear(yearId, "subjects", yearData.subjects.map(s => s.id === editId ? {...s,...draft} : s));
+      setEditId(null);
+    } else {
+      updateYear(yearId, "subjects", [...yearData.subjects, { id:uid(), ...draft }]);
+    }
+    setDraft({ name:"", code:"", hoursPerWeek:3, type:"theory" });
+  };
+  const del       = id => updateYear(yearId, "subjects", yearData.subjects.filter(s => s.id !== id));
+  const startEdit = s  => { setDraft({ name:s.name, code:s.code, hoursPerWeek:s.hoursPerWeek, type:s.type || "theory" }); setEditId(s.id); };
+  const cancel    = () => { setEditId(null); setDraft({ name:"", code:"", hoursPerWeek:3, type:"theory" }); };
+
+  return (
+    <div style={{ display:"flex", flexDirection:"column", gap:22 }}>
+      <Card>
+        <SectionHeader title={editId ? "Edit Subject" : "Add Subject"} subtitle="Define subject name, code, weekly hours, and session type" />
+
+        <div style={{ display:"grid", gridTemplateColumns:"2fr 1fr", gap:16, marginBottom:16 }}>
+          <div>
+            <FieldLabel required>Subject Name</FieldLabel>
+            <Input value={draft.name} onChange={v => setDraft(d => ({...d, name:v}))} placeholder="e.g. Data Structures" />
+          </div>
+          <div>
+            <FieldLabel required>Subject Code</FieldLabel>
+            <Input value={draft.code} onChange={v => setDraft(d => ({...d, code:v}))} placeholder="e.g. BCA201" />
+          </div>
+        </div>
+
+        <div style={{ display:"grid", gridTemplateColumns:"1fr 2fr", gap:16, marginBottom:4 }}>
+          <div>
+            <FieldLabel>Hours per Week</FieldLabel>
+            <Input type="number" value={draft.hoursPerWeek}
+              onChange={v => setDraft(d => ({...d, hoursPerWeek:Math.max(1, parseInt(v)||1)}))} />
+          </div>
+          <div>
+            <FieldLabel>Session Type</FieldLabel>
+            <div style={{ display:"flex", gap:10, marginTop:2 }}>
+              {[
+                { value:"theory",    icon:"T",  label:"Theory",    desc:"TBD — 1 hour per session" },
+                { value:"practical", icon:"P",  label:"Practical", desc:"PBD — 2-hour lab block"   },
+              ].map(opt => {
+                const active = draft.type === opt.value;
+                const accent = opt.value === "theory"
+                  ? { bg:"#EFF6FF", text:"#1E40AF", border:"#1E40AF" }
+                  : { bg:"#E1F5EE", text:"#0D6B52", border:"#0D6B52" };
+                return (
+                  <button
+                    key={opt.value}
+                    onClick={() => setDraft(d => ({...d, type:opt.value}))}
+                    style={{
+                      flex:1, display:"flex", alignItems:"center", gap:10,
+                      padding:"10px 14px", borderRadius:10, cursor:"pointer",
+                      fontFamily:"inherit", textAlign:"left",
+                      background:active ? accent.bg : "#FAFAFA",
+                      border:`2px solid ${active ? accent.border : "#D1D5DB"}`,
+                      transition:"all .15s",
+                    }}
+                  >
+                    <span style={{ fontSize:11, fontWeight:900, width:24, height:24, borderRadius:6, background:active?accent.border:"#D1D5DB", color:"#fff", display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0 }}>{opt.icon}</span>
+                    <div>
+                      <div style={{ fontSize:13, fontWeight:800, color:active ? accent.text : "#444", lineHeight:1.2 }}>
+                        {opt.label}
+                      </div>
+                      <div style={{ fontSize:11, color:active ? accent.text : "#999", fontWeight:600, opacity:0.85 }}>
+                        {opt.desc}
+                      </div>
+                    </div>
+                    {active && (
+                      <span style={{
+                        marginLeft:"auto", width:18, height:18, borderRadius:"50%",
+                        background:accent.border, display:"flex", alignItems:"center",
+                        justifyContent:"center", color:"#fff", fontSize:11, fontWeight:900,
+                        flexShrink:0,
+                      }}>✓</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {draft.type === "practical" && (
+          <AlertBox type="info"
+            message="Practical subjects are treated as 2-hour lab blocks (PBD). Each session occupies two consecutive time slots and counts as 2 hours toward the weekly quota." />
+        )}
+
+        <div style={{ display:"flex", gap:10, marginTop:20 }}>
+          <Btn variant="primary" onClick={save}>{editId ? "Update Subject" : "Add Subject"}</Btn>
+          {editId && <Btn onClick={cancel}>Cancel</Btn>}
+        </div>
+      </Card>
+
+      <Card>
+        <SectionHeader title={`Subjects (${yearData.subjects.length})`} />
+        {yearData.subjects.length === 0 ? (
+          <EmptyState message="No subjects added yet. Use the form above to add your first subject." />
+        ) : (
+          <div style={{ overflowX:"auto" }}>
+            <table style={{ width:"100%", borderCollapse:"collapse", fontSize:13.5 }}>
+              <thead>
+                <tr style={{ borderBottom:"2px solid #F2F1EC" }}>
+                  {["Code","Name","Type","Hrs/Week","Teachers","Actions"].map(h => (
+                    <th key={h} style={{
+                      padding:"9px 12px", textAlign:"left", fontWeight:700,
+                      color:"#999", fontSize:11.5, letterSpacing:"0.3px", textTransform:"uppercase",
+                    }}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {yearData.subjects.map((s, i) => {
+                  const assigned = (data.teachers||[]).filter(t=>(yearData.teacherSubjectMap?.[t.id]||[]).includes(s.id));
+                  return (
+                    <tr key={s.id} style={{ borderBottom:"1px solid #F2F1EC" }}>
+                      <td style={{ padding:"13px 12px" }}>
+                        <Badge colorKey={PALETTE_KEYS[i % PALETTE_KEYS.length]} subjectIndex={i}>{s.code}</Badge>
+                      </td>
+                      <td style={{ padding:"13px 12px", fontWeight:700, color:"#111" }}>{s.name}</td>
+                      <td style={{ padding:"13px 12px" }}><TypePill type={s.type || "theory"} /></td>
+                      <td style={{ padding:"13px 12px", color:"#666", fontWeight:600 }}>
+                        {s.hoursPerWeek}h
+                        {s.type === "practical" && (
+                          <span style={{ fontSize:10.5, color:"#0D6B52", marginLeft:5, fontWeight:700 }}>(×2 blocks)</span>
+                        )}
+                      </td>
+                      <td style={{ padding:"13px 12px" }}>
+                        <div style={{ display:"flex", gap:5, flexWrap:"wrap" }}>
+                          {assigned.length === 0
+                            ? <Badge colorKey="coral">Unassigned</Badge>
+                            : assigned.map(t => <Badge key={t.id} colorKey="teal">{getInitials(t.name)}</Badge>)}
+                        </div>
+                      </td>
+                      <td style={{ padding:"13px 12px" }}>
+                        <div style={{ display:"flex", gap:7 }}>
+                          <Btn size="sm" onClick={() => startEdit(s)}>Edit</Btn>
+                          <Btn size="sm" variant="danger" onClick={() => del(s.id)}>Delete</Btn>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   TEACHERS TAB  — Manual | CSV | TXT
+───────────────────────────────────────────────────────────────────────────── */
+
+/* ── Normalisation helpers ── */
+const normalizeName = raw => {
+  if (!raw || !raw.trim()) return "";
+  const honorifics = ["Dr", "Prof", "Mr", "Mrs", "Ms", "Er", "Sr", "Jr"];
+  return raw.trim().replace(/\s+/g, " ")
+    .split(" ")
+    .map((w, i) => {
+      const clean = w.replace(/\.$/,"");
+      if (honorifics.includes(clean)) return clean + ".";
+      return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+    })
+    .join(" ");
+};
+
+const genShortName = name => {
+  if (!name.trim()) return "";
+  return name.trim()
+    .replace(/^(Dr\.|Prof\.|Mr\.|Mrs\.|Ms\.|Er\.)\s*/i, "")
+    .split(/\s+/)
+    .map(p => (p[0] || "").toUpperCase())
+    .join("")
+    .slice(0, 5);
+};
+
+/* Compute initials on-the-fly for display — not stored */
+const getInitials = name => genShortName(name) || (name||"").slice(0,2).toUpperCase();
+
+const normalizeShortName = raw =>
+  (raw || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 5);
+
+
+/* -------------------------------------------------------------------
+   UNIFIED FILE PARSER  (CSV + TXT, auto-detected per line)
+   Expects full subject names (not codes).
+   Separators: comma, semicolon, or pipe between columns.
+   Returns rows with:
+     name            – normalised teacher name
+     existingSubIds  – IDs of subjects already in yearData (matched by full name)
+     newSubNames     – subject tokens that don't match any existing subject
+     action          – "create" | "update"
+     existingTeacher – reference if teacher already exists
+------------------------------------------------------------------- */
+const parseUnifiedFile = (text, existingTeachers, existingSubjects) => {
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  let start = 0;
+  if (lines[0] && /^["']?name["']?$/i.test(lines[0].split(/[,\t|]/)[0].trim())) start = 1;
+
+  return lines.slice(start).map((line, idx) => {
+    const lineNum = idx + 1 + start;
+    if (!line) return null;
+
+    let rawName = "", rawSubs = "";
+    if (/\|/.test(line)) {
+      // Pipe-separated: first segment = name, rest = subjects (comma or semicolon within each segment)
+      const p = line.split("|").map(s => s.trim());
+      rawName = p[0]; rawSubs = p.slice(1).join("|");
+    } else if (/\t/.test(line)) {
+      const p = line.split("\t").map(s => s.trim());
+      rawName = p[0]; rawSubs = p.slice(1).join(",");
+    } else {
+      // CSV: first field = name, rest = subject names (may contain spaces)
+      const p = line.split(",").map(s => s.trim().replace(/^"|"$/g, ""));
+      rawName = p[0]; rawSubs = p.slice(1).join(",");
+    }
+
+    if (!rawName) return { lineNum, skip:true, reason:"Empty name" };
+    const name = normalizeName(rawName);
+
+    // Split by comma, semicolon or pipe — preserving spaces within each token (full names)
+    const tokens = rawSubs
+      ? rawSubs.split(/[,;|]+/).map(t => t.trim()).filter(Boolean)
+      : [];
+
+    const existingSubIds = [];
+    const newSubNames    = [];
+    tokens.forEach(tok => {
+      // Match only by full subject name (case-insensitive) — no code matching
+      const found = existingSubjects.find(s =>
+        s.name.toLowerCase() === tok.toLowerCase()
+      );
+      if (found) existingSubIds.push(found.id);
+      else if (tok) newSubNames.push(tok);
+    });
+
+    const existingTeacher = existingTeachers.find(
+      t => t.name.toLowerCase() === name.toLowerCase()
+    );
+    const action = existingTeacher ? "update" : "create";
+    return { lineNum, name, existingSubIds, newSubNames, action, existingTeacher, raw:line };
+  }).filter(Boolean);
+};
+
+/* ---- Import preview ---- */
+function ImportPreview({ rows, existingSubjects }) {
+  if (!rows || !rows.length) return null;
+  const counts = rows.reduce((acc, r) => {
+    if (r.skip) { acc.skip++; return acc; }
+    acc[r.action] = (acc[r.action]||0) + 1;
+    if (r.newSubNames?.length) acc.newSubs += r.newSubNames.length;
+    return acc;
+  }, { create:0, update:0, skip:0, newSubs:0 });
+
+  return (
+    <div style={{ marginTop:18 }}>
+      <div style={{ display:"flex", gap:10, flexWrap:"wrap", marginBottom:14 }}>
+        {[
+          { label:"New teachers",    n:counts.create,  bg:"#E8F5D8", col:"#356410" },
+          { label:"Update existing", n:counts.update,  bg:"#EFF6FF", col:"#1E40AF" },
+          { label:"New subjects",    n:counts.newSubs, bg:"#FDF3E3", col:"#7D4A08" },
+          { label:"Skipped lines",   n:counts.skip,    bg:"#F3F4F6", col:"#888"    },
+        ].filter(b => b.n > 0).map(b => (
+          <span key={b.label} style={{ fontSize:12, fontWeight:700, padding:"4px 12px", borderRadius:20, background:b.bg, color:b.col }}>{b.n} {b.label}</span>
+        ))}
+      </div>
+      <div style={{ overflowX:"auto" }}>
+        <table style={{ width:"100%", borderCollapse:"collapse", fontSize:12.5 }}>
+          <thead>
+            <tr style={{ borderBottom:"2px solid #F2F1EC" }}>
+              {["#","Teacher","Matched subjects","New subjects (auto-created)","Action"].map(h => (
+                <th key={h} style={{ padding:"7px 10px", textAlign:"left", fontWeight:700, color:"#999", fontSize:11, letterSpacing:"0.3px", textTransform:"uppercase" }}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, i) => {
+              if (row.skip) return (
+                <tr key={i} style={{ borderBottom:"1px solid #F2F1EC", opacity:0.45 }}>
+                  <td style={{ padding:"9px 10px", color:"#aaa", fontFamily:"monospace" }}>{row.lineNum}</td>
+                  <td colSpan={3} style={{ padding:"9px 10px", color:"#aaa", fontStyle:"italic" }}>&#8212; {row.reason}</td>
+                  <td style={{ padding:"9px 10px" }}><span style={{ background:"#F3F4F6", color:"#888", borderRadius:5, fontSize:11, padding:"2px 7px", fontWeight:700 }}>skip</span></td>
+                </tr>
+              );
+              const a = row.action === "create"
+                ? { bg:"#E8F5D8", col:"#356410", label:"\u2746 create" }
+                : { bg:"#EFF6FF", col:"#1E40AF", label:"\u21BA update" };
+              return (
+                <tr key={i} style={{ borderBottom:"1px solid #F2F1EC" }}>
+                  <td style={{ padding:"9px 10px", color:"#aaa", fontFamily:"monospace" }}>{row.lineNum}</td>
+                  <td style={{ padding:"9px 10px" }}>
+                    <div style={{ fontWeight:700, color:"#111", fontSize:13 }}>{row.name}</div>
+                    {row.action === "update" && <div style={{ fontSize:11, color:"#888", marginTop:2 }}>already exists &#8212; subjects will be merged</div>}
+                  </td>
+                  <td style={{ padding:"9px 10px" }}>
+                    <div style={{ display:"flex", gap:4, flexWrap:"wrap" }}>
+                      {row.existingSubIds.map(sid => {
+                        const sub = existingSubjects.find(s => s.id===sid);
+                        return <span key={sid} style={{ background:"#E1F5EE", color:"#0D6B52", borderRadius:5, fontSize:11, padding:"2px 7px", fontWeight:700 }}>{sub?.name}</span>;
+                      })}
+                      {!row.existingSubIds.length && <span style={{ color:"#ccc", fontSize:11 }}>&#8212;</span>}
+                    </div>
+                  </td>
+                  <td style={{ padding:"9px 10px" }}>
+                    <div style={{ display:"flex", gap:4, flexWrap:"wrap" }}>
+                      {(row.newSubNames||[]).map(n => (
+                        <span key={n} style={{ background:"#FDF3E3", color:"#7D4A08", borderRadius:5, fontSize:11, padding:"2px 7px", fontWeight:700 }}>+ {n}</span>
+                      ))}
+                      {!row.newSubNames?.length && <span style={{ color:"#ccc", fontSize:11 }}>&#8212;</span>}
+                    </div>
+                  </td>
+                  <td style={{ padding:"9px 10px" }}>
+                    <span style={{ background:a.bg, color:a.col, borderRadius:5, fontSize:11, padding:"3px 9px", fontWeight:700 }}>{a.label}</span>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   TEACHERS TAB — Global teacher pool + per-year subject mapping
+───────────────────────────────────────────────────────────────────────────── */
+function TeachersTab({ data, yearData, yearId, updateYear, updateTeachers }) {
+  const globalTeachers = data.teachers || [];
+  const subjectMap     = yearData.teacherSubjectMap || {};   // { teacherId: [subjectId, ...] }
+
+  const [draftName, setDraftName] = useState("");
+  const [editId,    setEditId   ] = useState(null);  // teacher id being edited (name)
+  const [mapEditId, setMapEditId] = useState(null);  // teacher id whose subjects are open
+
+  /* ── Helpers ── */
+  const getSubIds = tchId => subjectMap[tchId] || [];
+  const setSubIds = (tchId, ids) => {
+    updateYear(yearId, "teacherSubjectMap", { ...subjectMap, [tchId]: ids });
+  };
+  const toggleSub = (tchId, sid) => {
+    const cur = getSubIds(tchId);
+    setSubIds(tchId, cur.includes(sid) ? cur.filter(x=>x!==sid) : [...cur, sid]);
+  };
+
+  /* ── Add new global teacher ── */
+  const saveTeacher = () => {
+    const name = normalizeName(draftName);
+    if (!name) return;
+    if (editId) {
+      updateTeachers(ts => ts.map(t => t.id === editId ? { ...t, name } : t));
+      setEditId(null);
+    } else {
+      if (globalTeachers.some(t => t.name.toLowerCase() === name.toLowerCase())) {
+        alert("A teacher with that name already exists in the global directory.");
+        return;
+      }
+      const newId = uid();
+      updateTeachers(ts => [...ts, { id: newId, name }]);
+    }
+    setDraftName("");
+  };
+
+  /* ── Delete global teacher ── */
+  const delTeacher = id => {
+    // Check CC assignments across all years
+    const ccYears = [];
+    for (const [yId, yData2] of Object.entries(data.years)) {
+      const ccSecs = (yData2.sections||[]).filter(sec => (sec.coordinators||[]).some(cc=>cc.teacherId===id));
+      if (ccSecs.length) ccYears.push({ yId, secs: ccSecs.map(s=>s.name).join(", ") });
+    }
+    if (ccYears.length) {
+      const msg = ccYears.map(y=>`Year ${y.yId}: ${y.secs}`).join("\n");
+      if (!window.confirm(`This teacher is Class Coordinator in:
+${msg}
+
+Deleting will remove all CC assignments. Proceed?`)) return;
+      for (const { yId } of ccYears) {
+        updateYear(yId, "sections", (data.years[yId].sections||[]).map(sec => ({
+          ...sec, coordinators: (sec.coordinators||[]).filter(cc=>cc.teacherId!==id),
+        })));
+      }
+    }
+    // Remove from global pool
+    updateTeachers(ts => ts.filter(t => t.id !== id));
+    // Remove mappings from all years
+    for (const yId of ["1","2","3"]) {
+      const yrMap = { ...(data.years[yId].teacherSubjectMap || {}) };
+      delete yrMap[id];
+      updateYear(yId, "teacherSubjectMap", yrMap);
+    }
+    if (mapEditId === id) setMapEditId(null);
+  };
+
+  const startNameEdit = t => { setDraftName(t.name); setEditId(t.id); };
+  const cancelEdit    = () => { setEditId(null); setDraftName(""); };
+
+  return (
+    <div style={{ display:"flex", flexDirection:"column", gap:22 }}>
+
+      {/* Info banner */}
+      <div style={{ background:"#EFF6FF", border:"1px solid #B8D4F0", borderRadius:10, padding:"11px 16px", fontSize:12.5, color:"#1E40AF", lineHeight:1.7 }}>
+        <strong>Global Teacher Directory</strong> — teachers are shared across all years.
+        Add a teacher once, then assign their subjects <em>per year</em> using the Edit Subjects button.
+      </div>
+
+      {/* ── Add / Edit form ── */}
+      <Card>
+        <SectionHeader
+          title={editId ? "Edit Teacher Name" : "Add Teacher"}
+          subtitle="Name is auto-normalised (title case, salutation preserved)"
+        />
+        <div style={{ display:"flex", gap:10, alignItems:"flex-end" }}>
+          <div style={{ flex:1 }}>
+            <FieldLabel required>Full Name</FieldLabel>
+            <Input
+              value={draftName}
+              onChange={setDraftName}
+              placeholder="e.g. Dr. Ananya Sharma"
+            />
+            {draftName.trim() && normalizeName(draftName) !== draftName.trim() && (
+              <div style={{ fontSize:11.5, color:"#1E40AF", marginTop:4 }}>
+                Will save as: <strong>{normalizeName(draftName)}</strong>
+              </div>
+            )}
+          </div>
+          <Btn variant="primary" onClick={saveTeacher}>{editId ? "Update Name" : "Add Teacher"}</Btn>
+          {editId && <Btn onClick={cancelEdit}>Cancel</Btn>}
+        </div>
+      </Card>
+
+      {/* ── Global roster ── */}
+      <Card>
+        <SectionHeader
+          title={`Faculty Directory (${globalTeachers.length})`}
+          subtitle={
+            globalTeachers.length > 0
+              ? `Showing subject assignments for Year ${yearId}. Use "Edit Subjects" to map subjects.`
+              : undefined
+          }
+        />
+        {globalTeachers.length === 0 ? (
+          <EmptyState message="No teachers in the directory yet. Use the form above to add your first teacher." />
+        ) : (
+          <div style={{ display:"flex", flexDirection:"column", gap:12 }}>
+            {globalTeachers.map(t => {
+              const assignedIds = getSubIds(t.id);
+              const assignedSubs = assignedIds.map(sid => yearData.subjects.find(s=>s.id===sid)).filter(Boolean);
+              const isMapOpen   = mapEditId === t.id;
+              return (
+                <div key={t.id} style={{ border:"1px solid #E6E3DB", borderRadius:11, overflow:"hidden" }}>
+                  {/* Row */}
+                  <div style={{
+                    display:"flex", alignItems:"center", justifyContent:"space-between",
+                    padding:"12px 14px", background:"#F9FAFB",
+                  }}>
+                    <div style={{ display:"flex", alignItems:"center", gap:14 }}>
+                      <div style={{
+                        width:44, height:44, borderRadius:11, background:"#EFF6FF",
+                        display:"flex", alignItems:"center", justifyContent:"center",
+                        fontSize:12, fontWeight:900, color:"#1E40AF", flexShrink:0,
+                        letterSpacing:"-0.5px", border:"1.5px solid #B8D4F0",
+                      }}>{getInitials(t.name)}</div>
+                      <div>
+                        <p style={{ margin:"0 0 5px", fontWeight:800, fontSize:14.5, color:"#111" }}>{t.name}</p>
+                        <div style={{ display:"flex", gap:5, flexWrap:"wrap", alignItems:"center" }}>
+                          {assignedSubs.length === 0 ? (
+                            <Badge colorKey="coral">No subjects for Year {yearId}</Badge>
+                          ) : (
+                            assignedSubs.map(sub => (
+                              <span key={sub.id} style={{ display:"inline-flex", gap:4, alignItems:"center" }}>
+                                <span style={{
+                                  background:"#E1F5EE", color:"#0D6B52",
+                                  border:"1px solid #9FE1CB", borderRadius:6,
+                                  fontSize:11.5, fontWeight:700, padding:"2px 9px",
+                                }}>{sub.name}</span>
+                                <TypePill type={sub.type || "theory"} />
+                              </span>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <div style={{ display:"flex", gap:7, flexShrink:0 }}>
+                      <Btn size="sm" onClick={() => setMapEditId(isMapOpen ? null : t.id)}>
+                        {isMapOpen ? "Done" : "Edit Subjects"}
+                      </Btn>
+                      <Btn size="sm" onClick={() => startNameEdit(t)}>Rename</Btn>
+                      <Btn size="sm" variant="danger" onClick={() => delTeacher(t.id)}>Delete</Btn>
+                    </div>
+                  </div>
+
+                  {/* Inline subject assignment panel */}
+                  {isMapOpen && (
+                    <div style={{ padding:"14px 16px", background:"#fff", borderTop:"1px solid #E6E3DB" }}>
+                      <div style={{ fontSize:12, fontWeight:700, color:"#555", marginBottom:10 }}>
+                        Subjects taught by {t.name} in Year {yearId}:
+                      </div>
+                      {yearData.subjects.length === 0 ? (
+                        <p style={{ fontSize:12.5, color:"#aaa", margin:0 }}>No subjects added for Year {yearId} yet.</p>
+                      ) : (
+                        <div style={{ display:"flex", gap:9, flexWrap:"wrap" }}>
+                          {yearData.subjects.map(s => {
+                            const active = assignedIds.includes(s.id);
+                            return (
+                              <button key={s.id} onClick={() => toggleSub(t.id, s.id)} style={{
+                                padding:"8px 14px", fontSize:12.5, borderRadius:9, cursor:"pointer",
+                                fontFamily:"inherit", fontWeight: active ? 700 : 500,
+                                border:`1.5px solid ${active ? "#1E40AF" : "#D1D5DB"}`,
+                                background: active ? "#EFF6FF" : "#FAFAFA",
+                                color: active ? "#1E40AF" : "#555",
+                                display:"flex", alignItems:"center", gap:8, transition:"all .15s",
+                              }}>
+                                {active && (
+                                  <span style={{
+                                    width:15, height:15, borderRadius:"50%", background:"#1E40AF",
+                                    display:"inline-flex", alignItems:"center", justifyContent:"center",
+                                    color:"#fff", fontSize:9, fontWeight:900, flexShrink:0,
+                                  }}>✓</span>
+                                )}
+                                {s.name}
+                                <TypePill type={s.type || "theory"} />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   BULK UPLOAD TAB  — standalone main tab (CSV + TXT)
+───────────────────────────────────────────────────────────────────────────── */
+function BulkUploadTab({ yearData, yearId, updateYear, data, updateTeachers }) {
+  const [fileRows,  setFileRows ] = useState([]);
+  const [importMsg, setImportMsg] = useState(null);
+  const [dragOver,  setDragOver ] = useState(false);
+
+  const handleFile = file => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = e => {
+      setFileRows(parseUnifiedFile(e.target.result, data.teachers||[], yearData.subjects));
+      setImportMsg(null);
+    };
+    reader.readAsText(file);
+  };
+
+  const doImport = () => {
+    const valid = fileRows.filter(r => !r.skip);
+    if (!valid.length) { setImportMsg({ type:"warn", text:"No valid rows found." }); return; }
+
+    // Teachers → global pool (deduplicated by name).
+    // Subjects → this year only.
+    let subjects  = [...yearData.subjects];
+    const yrMap   = { ...(yearData.teacherSubjectMap||{}) };
+    const newGlobal = [...(data.teachers||[])];
+    let created=0, updated=0, newSubs=0;
+
+    valid.forEach(row => {
+      // Resolve subject IDs for this year
+      const resolvedIds = [...row.existingSubIds.filter(id => subjects.some(s=>s.id===id))];
+      (row.newSubNames||[]).forEach(tok => {
+        const already = subjects.find(s => s.name.toLowerCase() === tok.toLowerCase());
+        if (already) { if (!resolvedIds.includes(already.id)) resolvedIds.push(already.id); return; }
+        const ns = { id:uid(), code:"", name:tok, type:"theory", hoursPerWeek:3 };
+        subjects.push(ns); resolvedIds.push(ns.id); newSubs++;
+      });
+
+      // Merge teacher into global pool
+      const existing = newGlobal.find(t => t.name.toLowerCase() === row.name.toLowerCase());
+      let tid;
+      if (!existing) {
+        tid = uid();
+        newGlobal.push({ id:tid, name:row.name });
+        created++;
+      } else {
+        tid = existing.id;
+        updated++;
+      }
+
+      // Update subject map for this year only
+      const cur = [...(yrMap[tid]||[])];
+      resolvedIds.forEach(id => { if (!cur.includes(id)) cur.push(id); });
+      yrMap[tid] = cur;
+    });
+
+    updateYear(yearId, "subjects", subjects);
+    updateYear(yearId, "teacherSubjectMap", yrMap);
+    updateTeachers(() => newGlobal);
+
+    const parts = [];
+    if (created) parts.push(`${created} teacher${created!==1?"s":""} added to global directory`);
+    if (updated) parts.push(`${updated} teacher${updated!==1?"s":""} updated`);
+    if (newSubs)  parts.push(`${newSubs} subject${newSubs!==1?"s":""} created in ${YEAR_LABELS[yearId]}`);
+    setImportMsg({ type:"ok", text:parts.join(" · ") + "." });
+    setFileRows([]);
+  };
+
+  return (
+    <div style={{ display:"flex", flexDirection:"column", gap:22 }}>
+      <Card>
+        <SectionHeader
+          title="Bulk Upload Faculty"
+          subtitle="Upload a .csv or .txt file — teachers go to the global directory; subjects are added to this year only"
+        />
+
+        <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:20, marginBottom:20 }}>
+          {/* Format reference */}
+          <div>
+            <FieldLabel>File format — use full subject names</FieldLabel>
+            <div style={{
+              fontFamily:"monospace", fontSize:11.5, background:"#F9FAFB",
+              border:"1px solid #E6E3DB", borderRadius:9, padding:"14px 16px",
+              lineHeight:2.1, color:"#444", whiteSpace:"pre-wrap",
+            }}>{"CSV:\nDr. Ananya Sharma, Programming in C, Computer Lab\nProf. Rakesh Verma, Mathematics I, Digital Electronics\n\nPipe (TXT):\nDr. Sharma | Programming in C | Computer Lab\nProf. Verma | Mathematics I"}</div>
+
+            <div style={{ marginTop:14, display:"flex", flexDirection:"column", gap:8 }}>
+              {[
+                { icon:"NEW", col:"#356410", bg:"#E8F5D8", text:"New teacher → created" },
+                { icon:"↺", col:"#1E40AF", bg:"#EFF6FF", text:"Existing teacher → subjects merged" },
+                { icon:"+", col:"#7D4A08", bg:"#FDF3E3", text:"Unrecognised subject name → auto-created" },
+              ].map(b => (
+                <span key={b.text} style={{ display:"flex", alignItems:"center", gap:8, fontSize:12.5 }}>
+                  <span style={{ background:b.bg, color:b.col, borderRadius:5, padding:"2px 10px", fontWeight:700, minWidth:26, textAlign:"center" }}>{b.icon}</span>
+                  <span style={{ color:"#555" }}>{b.text}</span>
+                </span>
+              ))}
+            </div>
+
+            {/* Subject reference */}
+            {yearData.subjects.length > 0 && (
+              <div style={{ marginTop:16 }}>
+                <div style={{ fontSize:12, fontWeight:700, color:"#999", letterSpacing:"0.3px", textTransform:"uppercase", marginBottom:8 }}>
+                  Subjects in this year
+                </div>
+                <div style={{ display:"flex", flexDirection:"column", gap:5 }}>
+                  {yearData.subjects.map((s, i) => (
+                    <div key={s.id} style={{ display:"flex", alignItems:"center", gap:8, fontSize:12.5 }}>
+                      <span style={{ width:20, height:20, borderRadius:5, background:"#EFF6FF", color:"#1E40AF",
+                        display:"inline-flex", alignItems:"center", justifyContent:"center",
+                        fontSize:10, fontWeight:900, flexShrink:0 }}>{i+1}</span>
+                      <span style={{ fontWeight:600, color:"#333" }}>{s.name}</span>
+                      <TypePill type={s.type||"theory"} />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Drop zone */}
+          <div style={{ display:"flex", flexDirection:"column", gap:16 }}>
+            <div>
+              <FieldLabel>Drop or select file (.csv or .txt)</FieldLabel>
+              <label
+                onDragOver={e => { e.preventDefault(); setDragOver(true); }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={e => { e.preventDefault(); setDragOver(false); handleFile(e.dataTransfer.files[0]); }}
+                style={{
+                  display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center",
+                  gap:12, padding:"44px 24px", borderRadius:14, cursor:"pointer",
+                  border:`2px dashed ${dragOver ? "#1E40AF" : "#D1D5DB"}`,
+                  background:dragOver ? "#EFF6FF" : "#FAFAFA", transition:"all .15s",
+                }}>
+                <span style={{ fontSize:28, color:"#aaa", fontWeight:300 }}>↑</span>
+                <div style={{ textAlign:"center" }}>
+                  <div style={{ fontSize:14, color:"#333", fontWeight:700 }}>Drop file here</div>
+                  <div style={{ fontSize:12.5, color:"#aaa", marginTop:4 }}>or click to browse</div>
+                </div>
+                <span style={{
+                  fontSize:11.5, color:"#888", fontWeight:700,
+                  background:"#F3F4F6", border:"1px solid #DDD9D0",
+                  borderRadius:6, padding:"3px 12px",
+                }}>.csv and .txt accepted</span>
+                <input type="file" accept=".csv,.txt,text/csv,text/plain"
+                  onChange={e => handleFile(e.target.files[0])} style={{ display:"none" }} />
+              </label>
+            </div>
+          </div>
+        </div>
+
+        {importMsg && <AlertBox type={importMsg.type==="ok" ? "ok" : "warn"} message={importMsg.text} />}
+        {!importMsg && (
+          <AlertBox type="info" message={`Teachers → global directory (shared across all years). Subjects → ${YEAR_LABELS[yearId]} only. Switch years to import subjects for other years.`} />
+        )}
+        <ImportPreview rows={fileRows} existingSubjects={yearData.subjects} />
+        {fileRows.length > 0 && !importMsg && (
+          <div style={{ marginTop:18, display:"flex", gap:10, alignItems:"center" }}>
+            <Btn variant="primary" onClick={doImport}>
+              Process {fileRows.filter(r=>!r.skip).length} entr{fileRows.filter(r=>!r.skip).length===1?"y":"ies"}
+            </Btn>
+            <Btn onClick={() => { setFileRows([]); setImportMsg(null); }}>Clear</Btn>
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   TIME SLOTS TAB  — visual time picker + timeline + presets
+───────────────────────────────────────────────────────────────────────────── */
+
+/* ── Custom Time Picker ─────────────────────────────────────────────── */
+function TimePicker({ value, onChange, label }) {
+  const [open, setOpen] = React.useState(false);
+  const ref = React.useRef(null);
+
+  // Parse "HH:MM" → {h, m}
+  const parse = v => {
+    if (!v) return { h: 9, m: 0 };
+    const [hh, mm] = v.split(":").map(Number);
+    return { h: hh, m: mm };
+  };
+  const fmt = (h, m) => String(h).padStart(2,"0") + ":" + String(m).padStart(2,"0");
+  const { h, m } = parse(value);
+
+  // Display as 12h
+  const display = v => {
+    if (!v) return "-- : --";
+    const { h, m } = parse(v);
+    const ampm = h >= 12 ? "PM" : "AM";
+    const h12  = h % 12 || 12;
+    return `${h12}:${String(m).padStart(2,"0")} ${ampm}`;
+  };
+
+  React.useEffect(() => {
+    const handler = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, []);
+
+  const hours   = Array.from({length:14}, (_,i) => i + 7);   // 7 → 20
+  const minutes = [0, 15, 30, 45, 55];
+
+  return (
+    <div ref={ref} style={{ position:"relative", userSelect:"none" }}>
+      <div style={{ fontSize:11, fontWeight:700, color:"#555", textTransform:"uppercase", letterSpacing:"0.5px", marginBottom:6 }}>{label}</div>
+      <button
+        onClick={() => setOpen(o => !o)}
+        style={{
+          display:"flex", alignItems:"center", gap:10,
+          padding:"10px 16px", borderRadius:10, cursor:"pointer",
+          background: open ? "#EFF6FF" : "#F9FAFB",
+          border: open ? "2px solid #1557A0" : "1.5px solid #DDD9D0",
+          fontFamily:"inherit", transition:"all .15s", minWidth:130,
+        }}
+      >
+        <span style={{
+          fontSize:17, fontWeight:800, color: value ? "#111827" : "#aaa",
+          letterSpacing:"-0.5px", fontVariantNumeric:"tabular-nums",
+        }}>{display(value)}</span>
+        <span style={{ fontSize:10, color:"#aaa", marginLeft:"auto" }}>▾</span>
+      </button>
+
+      {open && (
+        <div style={{
+          position:"absolute", top:"calc(100% + 8px)", left:0, zIndex:500,
+          background:"#fff", borderRadius:14, boxShadow:"0 8px 40px rgba(0,0,0,0.18)",
+          border:"1px solid #E6E3DB", padding:"16px 14px", minWidth:260,
+        }}>
+          {/* Hour grid */}
+          <div style={{ fontSize:10, fontWeight:700, color:"#888", textTransform:"uppercase", letterSpacing:"0.5px", marginBottom:8 }}>Hour</div>
+          <div style={{ display:"grid", gridTemplateColumns:"repeat(7,1fr)", gap:4, marginBottom:14 }}>
+            {hours.map(hr => {
+              const ampm = hr >= 12 ? "PM" : "AM";
+              const h12  = hr % 12 || 12;
+              const active = hr === h;
+              return (
+                <button key={hr} onClick={() => { onChange(fmt(hr, m)); }}
+                  style={{
+                    padding:"6px 2px", borderRadius:7, fontSize:11, fontWeight: active ? 800 : 500,
+                    cursor:"pointer", fontFamily:"inherit", border:"none",
+                    background: active ? "#1E40AF" : "#F9FAFB",
+                    color:      active ? "#fff"    : "#333",
+                    display:"flex", flexDirection:"column", alignItems:"center", gap:1,
+                    transition:"all .12s",
+                  }}>
+                  <span style={{ fontSize:13, fontWeight:800 }}>{h12}</span>
+                  <span style={{ fontSize:8, opacity:.7 }}>{ampm}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Minute row */}
+          <div style={{ fontSize:10, fontWeight:700, color:"#888", textTransform:"uppercase", letterSpacing:"0.5px", marginBottom:8 }}>Minute</div>
+          <div style={{ display:"flex", gap:6 }}>
+            {minutes.map(mn => {
+              const active = mn === m;
+              return (
+                <button key={mn} onClick={() => { onChange(fmt(h, mn)); setOpen(false); }}
+                  style={{
+                    flex:1, padding:"9px 4px", borderRadius:8, fontSize:13, fontWeight: active ? 800 : 500,
+                    cursor:"pointer", fontFamily:"inherit", border:"none",
+                    background: active ? "#1E40AF" : "#F9FAFB",
+                    color:      active ? "#fff"    : "#333",
+                    transition:"all .12s",
+                  }}>
+                  :{String(mn).padStart(2,"0")}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Quick clear */}
+          {value && (
+            <button onClick={() => { onChange(""); setOpen(false); }}
+              style={{
+                marginTop:10, width:"100%", padding:"7px", borderRadius:8,
+                background:"#FEF0EE", color:"#C0392B", border:"1px solid #FDDCB5",
+                fontSize:11.5, fontWeight:700, cursor:"pointer", fontFamily:"inherit",
+              }}>
+              ✕ Clear
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── Day Timeline visual ─────────────────────────────────────────────── */
+function DayTimeline({ slots }) {
+  if (slots.length === 0) return null;
+  const toMin = t => { const [h,m] = t.split(":").map(Number); return h*60+m; };
+  const allMins = slots.flatMap(s => [toMin(s.startTime), toMin(s.endTime)]);
+  const minT = Math.min(...allMins);
+  const maxT = Math.max(...allMins);
+  const range = maxT - minT || 60;
+  const colors = ["#1E40AF","#0B7A75","#7B3FA0","#B05C1A","#1A6E2E","#8B1A1A","#1A4A8B","#5C3A1A"];
+
+  return (
+    <div style={{ marginTop:18, padding:"14px 16px", background:"#F9FAFB", borderRadius:12, border:"1px solid #E6E3DB" }}>
+      <div style={{ fontSize:11, fontWeight:700, color:"#888", textTransform:"uppercase", letterSpacing:"0.5px", marginBottom:10 }}>
+        Day Timeline Preview
+      </div>
+      {/* Timeline bar */}
+      <div style={{ position:"relative", height:44, borderRadius:8, background:"#E9EBF0", overflow:"visible" }}>
+        {slots.map((slot, i) => {
+          const s   = toMin(slot.startTime);
+          const e   = toMin(slot.endTime);
+          const dur = e - s;
+          const left  = ((s - minT) / range) * 100;
+          const width = (dur / range) * 100;
+          const color = colors[i % colors.length];
+          return (
+            <div key={slot.id} style={{
+              position:"absolute", top:2, bottom:2,
+              left: left + "%", width: "calc(" + width + "% - 2px)",
+              background: color, borderRadius:6,
+              display:"flex", alignItems:"center", justifyContent:"center", overflow:"hidden",
+            }} title={slot.startTime + " – " + slot.endTime}>
+              <span style={{ fontSize:9.5, fontWeight:800, color:"#fff", whiteSpace:"nowrap", padding:"0 4px" }}>
+                {i+1}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      {/* Time labels */}
+      <div style={{ display:"flex", justifyContent:"space-between", marginTop:4 }}>
+        <span style={{ fontSize:9.5, color:"#888" }}>{slots[0].startTime}</span>
+        <span style={{ fontSize:9.5, color:"#888" }}>{slots[slots.length-1].endTime}</span>
+      </div>
+      {/* Slot chips */}
+      <div style={{ display:"flex", gap:6, flexWrap:"wrap", marginTop:10 }}>
+        {slots.map((slot,i) => {
+          const dur = (toMin(slot.endTime) - toMin(slot.startTime));
+          const color = colors[i % colors.length];
+          return (
+            <span key={slot.id} style={{
+              display:"inline-flex", alignItems:"center", gap:5,
+              padding:"4px 10px", borderRadius:20, fontSize:11, fontWeight:700,
+              background: color + "18", color: color, border: "1px solid " + color + "40",
+            }}>
+              <span style={{ width:7, height:7, borderRadius:"50%", background:color, flexShrink:0 }}></span>
+              {slot.startTime}–{slot.endTime}
+              <span style={{ fontWeight:500, opacity:.7 }}>({dur}m)</span>
+            </span>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ── Preset Templates ─────────────────────────────────────────────── */
+const SLOT_PRESETS = [
+  {
+    label:"Standard (6 slots)",
+    desc:"9:00 AM – 4:00 PM with lunch break",
+    slots:[
+      {startTime:"09:00",endTime:"10:00"},
+      {startTime:"10:00",endTime:"11:00"},
+      {startTime:"11:15",endTime:"12:15"},
+      {startTime:"12:15",endTime:"13:15"},
+      {startTime:"14:00",endTime:"15:00"},
+      {startTime:"15:00",endTime:"16:00"},
+    ]
+  },
+  {
+    label:"Morning (5 slots)",
+    desc:"8:00 AM – 1:30 PM compact schedule",
+    slots:[
+      {startTime:"08:00",endTime:"09:00"},
+      {startTime:"09:00",endTime:"10:00"},
+      {startTime:"10:15",endTime:"11:15"},
+      {startTime:"11:15",endTime:"12:15"},
+      {startTime:"12:30",endTime:"13:30"},
+    ]
+  },
+  {
+    label:"Extended (8 slots)",
+    desc:"8:00 AM – 5:00 PM full day",
+    slots:[
+      {startTime:"08:00",endTime:"09:00"},
+      {startTime:"09:00",endTime:"10:00"},
+      {startTime:"10:00",endTime:"11:00"},
+      {startTime:"11:15",endTime:"12:15"},
+      {startTime:"12:15",endTime:"13:15"},
+      {startTime:"14:00",endTime:"15:00"},
+      {startTime:"15:00",endTime:"16:00"},
+      {startTime:"16:00",endTime:"17:00"},
+    ]
+  },
+  {
+    label:"BCA Standard",
+    desc:"Theory + Lab slots for BCA programs",
+    slots:[
+      {startTime:"09:00",endTime:"10:00"},
+      {startTime:"10:00",endTime:"11:00"},
+      {startTime:"11:15",endTime:"12:15"},
+      {startTime:"12:15",endTime:"13:15"},
+      {startTime:"14:00",endTime:"15:00"},
+      {startTime:"15:00",endTime:"16:00"},
+      {startTime:"16:00",endTime:"17:00"},
+    ]
+  },
+];
+
+function TimeSlotsTab({ yearData, yearId, updateYear }) {
+  const [startTime, setStartTime] = React.useState("");
+  const [endTime,   setEndTime  ] = React.useState("");
+  const [editId,    setEditId   ] = React.useState(null);
+  const [timeErr,   setTimeErr  ] = React.useState("");
+  const [presetOpen,setPresetOpen] = React.useState(false);
+  const [dragIdx,   setDragIdx  ] = React.useState(null);
+  const [overIdx,   setOverIdx  ] = React.useState(null);
+
+  const toMin = t => { if(!t) return 0; const [h,m] = t.split(":").map(Number); return h*60+m; };
+
+  const validate = () => {
+    if (!startTime || !endTime) return "Both start and end times are required.";
+    if (toMin(endTime) <= toMin(startTime)) return "End time must be after start time.";
+    const dur = toMin(endTime) - toMin(startTime);
+    if (dur < 15) return "Slot must be at least 15 minutes.";
+    if (dur > 240) return "Slot cannot exceed 4 hours.";
+    // Check overlap with existing slots (except editId)
+    for (const s of yearData.timeSlots) {
+      if (s.id === editId) continue;
+      const sS = toMin(s.startTime), sE = toMin(s.endTime);
+      const nS = toMin(startTime),   nE = toMin(endTime);
+      if (nS < sE && nE > sS) return `Overlaps with existing slot ${s.startTime}–${s.endTime}.`;
+    }
+    return "";
+  };
+
+  const save = () => {
+    const err = validate();
+    if (err) { setTimeErr(err); return; }
+    setTimeErr("");
+    if (editId) {
+      updateYear(yearId, "timeSlots", yearData.timeSlots.map(s =>
+        s.id === editId ? {...s, startTime, endTime} : s
+      ));
+      setEditId(null);
+    } else {
+      const newSlot = {id:uid(), startTime, endTime};
+      const sorted = [...yearData.timeSlots, newSlot].sort((a,b) => toMin(a.startTime)-toMin(b.startTime));
+      updateYear(yearId, "timeSlots", sorted);
+    }
+    setStartTime(""); setEndTime("");
+  };
+
+  const del       = id  => updateYear(yearId, "timeSlots", yearData.timeSlots.filter(s => s.id !== id));
+  const startEdit = s   => { setStartTime(s.startTime); setEndTime(s.endTime); setEditId(s.id); setTimeErr(""); };
+  const cancel    = ()  => { setEditId(null); setStartTime(""); setEndTime(""); setTimeErr(""); };
+
+  const applyPreset = preset => {
+    const slots = preset.slots.map(s => ({id:uid(), ...s}));
+    updateYear(yearId, "timeSlots", slots);
+    setPresetOpen(false);
+  };
+
+  // Drag-to-reorder
+  const onDragStart = i => setDragIdx(i);
+  const onDragOver  = (e, i) => { e.preventDefault(); setOverIdx(i); };
+  const onDrop      = i => {
+    if (dragIdx === null || dragIdx === i) { setDragIdx(null); setOverIdx(null); return; }
+    const arr = [...yearData.timeSlots];
+    const [item] = arr.splice(dragIdx, 1);
+    arr.splice(i, 0, item);
+    updateYear(yearId, "timeSlots", arr);
+    setDragIdx(null); setOverIdx(null);
+  };
+
+  const durLabel = (s, e) => {
+    const d = toMin(e) - toMin(s);
+    if (!d || d < 0) return "";
+    return d >= 60 ? (d/60)+"h" : d+"m";
+  };
+
+  // Preview the draft in the timeline
+  const previewSlots = React.useMemo(() => {
+    const list = [...yearData.timeSlots];
+    if (startTime && endTime && toMin(endTime) > toMin(startTime)) {
+      if (!editId) list.push({id:"__preview__", startTime, endTime});
+    }
+    return list.sort((a,b) => toMin(a.startTime)-toMin(b.startTime));
+  }, [yearData.timeSlots, startTime, endTime, editId]);
+
+  return (
+    <div style={{ display:"flex", flexDirection:"column", gap:20 }}>
+
+      {/* ── Preset Templates ── */}
+      <Card>
+        <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom: presetOpen ? 16 : 0 }}>
+          <div>
+            <div style={{ fontSize:14, fontWeight:800, color:"#111", letterSpacing:"-0.2px" }}>Quick Presets</div>
+            <div style={{ fontSize:12, color:"#888", marginTop:2 }}>Apply a standard college schedule in one click</div>
+          </div>
+          <button onClick={() => setPresetOpen(o=>!o)} style={{
+            padding:"8px 18px", borderRadius:9, fontSize:13, fontWeight:700,
+            background: presetOpen ? "#EFF6FF" : "#F9FAFB",
+            border: presetOpen ? "1.5px solid #1557A0" : "1.5px solid #DDD9D0",
+            color: presetOpen ? "#1E40AF" : "#333",
+            cursor:"pointer", fontFamily:"inherit", transition:"all .15s",
+          }}>
+            {presetOpen ? "▲ Hide Presets" : "Browse Presets"}
+          </button>
+        </div>
+
+        {presetOpen && (
+          <div style={{ display:"grid", gridTemplateColumns:"repeat(2,1fr)", gap:12 }}>
+            {SLOT_PRESETS.map(p => (
+              <div key={p.label} style={{
+                border:"1.5px solid #E6E3DB", borderRadius:12, padding:"14px 16px",
+                cursor:"pointer", transition:"all .15s", background:"#FAFAFA",
+              }}
+                onMouseEnter={e=>e.currentTarget.style.borderColor="#1E40AF"}
+                onMouseLeave={e=>e.currentTarget.style.borderColor="#E9EBF0"}
+                onClick={() => applyPreset(p)}
+              >
+                <div style={{ fontWeight:800, fontSize:13.5, color:"#111", marginBottom:3 }}>{p.label}</div>
+                <div style={{ fontSize:12, color:"#888", marginBottom:12 }}>{p.desc}</div>
+                <div style={{ display:"flex", flexDirection:"column", gap:3 }}>
+                  {p.slots.map((s,i) => (
+                    <div key={i} style={{ display:"flex", alignItems:"center", gap:8 }}>
+                      <span style={{
+                        width:18, height:18, borderRadius:"50%", background:"#1E40AF",
+                        color:"#fff", fontSize:9, fontWeight:800,
+                        display:"inline-flex", alignItems:"center", justifyContent:"center", flexShrink:0,
+                      }}>{i+1}</span>
+                      <span style={{ fontSize:11.5, color:"#444", fontVariantNumeric:"tabular-nums" }}>
+                        {s.startTime} – {s.endTime}
+                      </span>
+                      <span style={{ fontSize:10, color:"#aaa" }}>({durLabel(s.startTime,s.endTime)})</span>
+                    </div>
+                  ))}
+                </div>
+                <div style={{
+                  marginTop:12, padding:"6px 12px", borderRadius:7, textAlign:"center",
+                  background:"#EFF6FF", color:"#1E40AF", fontSize:12, fontWeight:700,
+                }}>
+                  Apply {p.slots.length} slots →
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      {/* ── Add / Edit Slot ── */}
+      <Card>
+        <SectionHeader
+          title={editId ? "Edit Time Slot" : "Add Custom Slot"}
+          subtitle="Click the time buttons to open the visual time picker"
+        />
+        <div style={{ display:"flex", gap:16, alignItems:"flex-start", flexWrap:"wrap" }}>
+          <TimePicker label="Start Time" value={startTime} onChange={v => { setStartTime(v); setTimeErr(""); }} />
+          <div style={{ display:"flex", alignItems:"flex-end", paddingBottom:2 }}>
+            <span style={{ fontSize:22, color:"#ccc", fontWeight:300, paddingBottom:10 }}>→</span>
+          </div>
+          <TimePicker label="End Time"   value={endTime}   onChange={v => { setEndTime(v);   setTimeErr(""); }} />
+
+          {/* Duration badge */}
+          {startTime && endTime && toMin(endTime) > toMin(startTime) && (
+            <div style={{ display:"flex", flexDirection:"column", justifyContent:"flex-end", paddingBottom:2 }}>
+              <div style={{ fontSize:11, fontWeight:700, color:"#888", textTransform:"uppercase", letterSpacing:"0.5px", marginBottom:6 }}>Duration</div>
+              <div style={{
+                padding:"10px 18px", borderRadius:10, background:"#E8F5D8",
+                border:"1.5px solid #BAD890", fontSize:15, fontWeight:900,
+                color:"#356410", letterSpacing:"-0.3px",
+              }}>
+                {durLabel(startTime, endTime)}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {timeErr && (
+          <div style={{
+            marginTop:12, padding:"9px 14px", borderRadius:9,
+            background:"#FEF0EE", border:"1px solid #F4C0AE",
+            fontSize:12.5, color:"#8E3519", fontWeight:600,
+          }}>{timeErr}</div>
+        )}
+
+        <div style={{ display:"flex", gap:10, marginTop:16 }}>
+          <Btn variant="primary" onClick={save} disabled={!startTime || !endTime}>
+            {editId ? "Update Slot" : "Add Slot"}
+          </Btn>
+          {editId && <Btn onClick={cancel}>Cancel</Btn>}
+        </div>
+      </Card>
+
+      {/* ── Timeline preview ── */}
+      {previewSlots.length > 0 && <DayTimeline slots={previewSlots} />}
+
+      {/* ── Slot list ── */}
+      <Card>
+        <SectionHeader
+          title={`Time Slots (${yearData.timeSlots.length})`}
+          subtitle="Drag rows to reorder · slots appear in this order in the timetable"
+        />
+        {yearData.timeSlots.length === 0 ? (
+          <EmptyState message="No time slots added yet. Use a preset above or add a custom slot." />
+        ) : (
+          <div style={{ display:"flex", flexDirection:"column", gap:8 }}>
+            {yearData.timeSlots.map((slot, i) => {
+              const dur  = toMin(slot.endTime) - toMin(slot.startTime);
+              const isOver = overIdx === i && dragIdx !== null && dragIdx !== i;
+              const colors = ["#1E40AF","#0B7A75","#7B3FA0","#B05C1A","#1A6E2E","#8B1A1A","#1A4A8B","#5C3A1A"];
+              const color  = colors[i % colors.length];
+              return (
+                <div
+                  key={slot.id}
+                  draggable
+                  onDragStart={() => onDragStart(i)}
+                  onDragOver={e => onDragOver(e, i)}
+                  onDrop={() => onDrop(i)}
+                  onDragEnd={() => { setDragIdx(null); setOverIdx(null); }}
+                  style={{
+                    display:"flex", alignItems:"center", justifyContent:"space-between",
+                    padding:"12px 14px", background: isOver ? "#EFF6FF" : "#FAFAFA",
+                    borderRadius:11, cursor:"grab",
+                    border: isOver ? "2px dashed #1557A0" : (editId===slot.id ? "2px solid #1557A0" : "1.5px solid #E6E3DB"),
+                    transition:"all .12s", opacity: dragIdx===i ? 0.45 : 1,
+                  }}
+                >
+                  {/* Drag handle */}
+                  <span style={{ fontSize:14, color:"#ccc", marginRight:10, cursor:"grab", flexShrink:0 }}>⠿</span>
+
+                  {/* Colour dot + number */}
+                  <span style={{
+                    width:30, height:30, borderRadius:8, flexShrink:0,
+                    background: color, color:"#fff",
+                    display:"inline-flex", alignItems:"center", justifyContent:"center",
+                    fontSize:12, fontWeight:900, marginRight:12,
+                  }}>{i+1}</span>
+
+                  {/* Time display */}
+                  <div style={{ flex:1 }}>
+                    <div style={{ display:"flex", alignItems:"center", gap:8 }}>
+                      <span style={{ fontSize:16, fontWeight:900, color:"#111", letterSpacing:"-0.5px", fontVariantNumeric:"tabular-nums" }}>
+                        {slot.startTime}
+                      </span>
+                      <span style={{ fontSize:13, color:"#bbb" }}>→</span>
+                      <span style={{ fontSize:16, fontWeight:900, color:"#111", letterSpacing:"-0.5px", fontVariantNumeric:"tabular-nums" }}>
+                        {slot.endTime}
+                      </span>
+                    </div>
+                    <div style={{ fontSize:11, color:"#999", marginTop:2 }}>
+                      Slot {i+1} · {dur} minutes
+                      {dur === 60 && " · 1 theory period"}
+                      {dur === 120 && " · 2-hour lab block"}
+                    </div>
+                  </div>
+
+                  {/* Duration pill */}
+                  <span style={{
+                    padding:"4px 12px", borderRadius:20, fontSize:12, fontWeight:800,
+                    background: color + "15", color: color,
+                    border: "1px solid " + color + "35",
+                    marginRight:12, flexShrink:0,
+                  }}>{durLabel(slot.startTime, slot.endTime)}</span>
+
+                  {/* Actions */}
+                  <div style={{ display:"flex", gap:6, flexShrink:0 }}>
+                    <Btn size="sm" onClick={() => startEdit(slot)}>Edit</Btn>
+                    <Btn size="sm" variant="danger" onClick={() => del(slot.id)}>✕</Btn>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
+
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   SECTIONS TAB  — with CC assignment panel
+───────────────────────────────────────────────────────────────────────────── */
+function CCPanel({ section, yearData, data, updateSection }) {
+  const [newCC, setNewCC] = useState({ teacherId:"", contact:"" });
+  const [err,   setErr  ] = useState("");
+
+  const addCC = () => {
+    if (!newCC.teacherId) { setErr("Please select a faculty member."); return; }
+    if (!/^\d{10}$/.test(newCC.contact)) { setErr("Enter a valid 10-digit mobile number."); return; }
+    if ((section.coordinators||[]).some(cc => cc.teacherId===newCC.teacherId && cc.contact===newCC.contact)) {
+      setErr("This faculty+contact pair is already assigned."); return;
+    }
+    updateSection({ ...section, coordinators:[...(section.coordinators||[]), { id:uid(), ...newCC }] });
+    setNewCC({ teacherId:"", contact:"" }); setErr("");
+  };
+
+  const removeCC = ccId => updateSection({
+    ...section, coordinators:(section.coordinators||[]).filter(c=>c.id!==ccId)
+  });
+
+  return (
+    <Card style={{ marginTop:6, borderColor:"#BFDBFE", background:"#F5F9FF", padding:"1rem 1.25rem" }}>
+      <div style={{ fontSize:13, fontWeight:700, color:"#1E40AF", marginBottom:14 }}>
+        Class Coordinators — {section.name}
+      </div>
+      {(section.coordinators||[]).length===0 ? (
+        <p style={{ fontSize:12.5, color:"#aaa", marginBottom:12 }}>No coordinators assigned yet.</p>
+      ) : (
+        <div style={{ marginBottom:14, display:"flex", flexDirection:"column", gap:8 }}>
+          {(section.coordinators||[]).map(cc => {
+            const tch = (data.teachers||[]).find(t=>t.id===cc.teacherId);
+            return (
+              <div key={cc.id} style={{
+                display:"flex", alignItems:"center", justifyContent:"space-between",
+                padding:"8px 12px", background:"#fff", borderRadius:9, border:"1px solid #E6E3DB",
+              }}>
+                <div>
+                  <div style={{ fontSize:13, fontWeight:800, color:"#111" }}>{tch?.name||"Unknown faculty"}</div>
+                  <div style={{ fontSize:12, color:"#888", marginTop:2 }}>+91 {cc.contact}</div>
+                </div>
+                <Btn size="sm" variant="danger" onClick={()=>removeCC(cc.id)}>Remove</Btn>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <div style={{ display:"grid", gridTemplateColumns:"1fr 160px auto", gap:10, alignItems:"flex-end" }}>
+        <div>
+          <FieldLabel>Faculty</FieldLabel>
+          <AppSelect value={newCC.teacherId} onChange={v=>setNewCC(d=>({...d,teacherId:v}))}>
+            <option value="">— Select faculty —</option>
+            {(data.teachers||[]).map(t=>(
+              <option key={t.id} value={t.id}>{t.name}</option>
+            ))}
+          </AppSelect>
+        </div>
+        <div>
+          <FieldLabel>Mobile (10 digits)</FieldLabel>
+          <Input value={newCC.contact} onChange={v=>setNewCC(d=>({...d,contact:v.replace(/\D/g,"").slice(0,10)}))} placeholder="9876543210" />
+        </div>
+        <div style={{ paddingTop:22 }}>
+          <Btn variant="primary" onClick={addCC}>Add</Btn>
+        </div>
+      </div>
+      {err && <div style={{ fontSize:12, color:"#8E3519", marginTop:8 }}>{err}</div>}
+    </Card>
+  );
+}
+
+function SectionsTab({ data, yearData, yearId, updateYear }) {
+  const [draft,    setDraft   ] = useState({ name:"", strength:60 });
+  const [editId,   setEditId  ] = useState(null);
+  const [ccPanelId,setCcPanel ] = useState(null);
+  const roman = ROMAN[yearId];
+
+  const save = () => {
+    if (!draft.name.trim()) return;
+    if (editId) {
+      updateYear(yearId,"sections",yearData.sections.map(s=>s.id===editId?{...s,...draft}:s));
+      setEditId(null);
+    } else {
+      updateYear(yearId,"sections",[...yearData.sections,{id:uid(),...draft,coordinators:[]}]);
+    }
+    setDraft({ name:"", strength:60 });
+  };
+  const del       = id => updateYear(yearId,"sections",yearData.sections.filter(s=>s.id!==id));
+  const startEdit = s  => { setDraft({ name:s.name, strength:s.strength }); setEditId(s.id); };
+  const cancel    = () => { setEditId(null); setDraft({ name:"", strength:60 }); };
+  const updateSection = updated => updateYear(yearId,"sections",yearData.sections.map(s=>s.id===updated.id?updated:s));
+
+  return (
+    <div style={{ display:"flex", flexDirection:"column", gap:22 }}>
+      <Card>
+        <SectionHeader title={editId?"Edit Section":"Add Section"} />
+        <div style={{ display:"flex", gap:16, alignItems:"flex-end", flexWrap:"wrap" }}>
+          <div style={{ flex:1, minWidth:200 }}>
+            <FieldLabel required>Section Name</FieldLabel>
+            <Input value={draft.name} onChange={v=>setDraft(d=>({...d,name:v}))} placeholder="e.g. Section A" />
+          </div>
+          <div>
+            <FieldLabel>Strength</FieldLabel>
+            <Input type="number" value={draft.strength}
+              onChange={v=>setDraft(d=>({...d,strength:Math.max(0,parseInt(v)||0)}))}
+              style={{ width:120 }} />
+          </div>
+          <div style={{ display:"flex", gap:10 }}>
+            <Btn variant="primary" onClick={save}>{editId?"Update":"Add Section"}</Btn>
+            {editId && <Btn onClick={cancel}>Cancel</Btn>}
+          </div>
+        </div>
+      </Card>
+
+      <div style={{ display:"flex", flexDirection:"column", gap:14 }}>
+        {yearData.sections.length===0 ? (
+          <Card><p style={{ color:"#ccc",textAlign:"center",padding:"2rem 0",fontSize:13 }}>No sections added yet.</p></Card>
+        ) : yearData.sections.map(sec => (
+          <div key={sec.id}>
+            <Card style={{ padding:"1.25rem 1.5rem" }}>
+              <div style={{ display:"flex", alignItems:"flex-start", justifyContent:"space-between" }}>
+                <div style={{ flex:1 }}>
+                  <p style={{ margin:"0 0 3px", fontWeight:900, fontSize:17, color:"#111", letterSpacing:"-0.3px" }}>{sec.name}</p>
+                  <p style={{ margin:"0 0 10px", fontSize:12.5, color:"#888", fontWeight:500 }}>
+                    Year {roman} &nbsp;·&nbsp; {sec.strength} students
+                  </p>
+                  {(sec.coordinators||[]).length>0 && (
+                    <div style={{ display:"flex", flexDirection:"column", gap:3, marginBottom:10 }}>
+                      {(sec.coordinators||[]).map((cc,i) => {
+                        const tch = (data.teachers||[]).find(t=>t.id===cc.teacherId);
+                        return tch ? (
+                          <div key={cc.id} style={{ fontSize:12, color:"#1E40AF", fontWeight:700 }}>
+                            {i>0 && <span style={{ color:"#888", fontWeight:400, marginRight:6 }}>&</span>}
+                            {tch.name.toUpperCase()} &nbsp;(+91 {cc.contact})
+                          </div>
+                        ) : null;
+                      })}
+                    </div>
+                  )}
+                </div>
+                <div style={{ display:"flex", gap:7, flexShrink:0 }}>
+                  <Btn size="sm" onClick={()=>startEdit(sec)}>Edit</Btn>
+                  <Btn size="sm" variant="neutral"
+                    onClick={()=>setCcPanel(ccPanelId===sec.id?null:sec.id)}>
+                    {ccPanelId===sec.id?"Close CC":"Assign CC"}
+                  </Btn>
+                  <Btn size="sm" variant="danger" onClick={()=>del(sec.id)}>Delete</Btn>
+                </div>
+              </div>
+            </Card>
+            {ccPanelId===sec.id && (
+              <CCPanel section={sec} yearData={yearData} data={data} updateSection={updateSection} />
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   TIMETABLE TAB — rows=DAYS, cols=SLOTS, session types, manual span
+───────────────────────────────────────────────────────────────────────────── */
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   AI TIMETABLE GENERATOR MODAL
+───────────────────────────────────────────────────────────────────────────── */
+function AIGenerateModal({ open, onClose, data, yearData, yearId, currentSec, applyAITimetable }) {
+  const [targetSec,       setTargetSec      ] = React.useState(currentSec || "");
+  const [selectedSubIds,  setSelectedSubIds ] = React.useState(null); // null = all selected
+  const [status,          setStatus         ] = React.useState("idle"); // idle | loading | done | error
+  const [log,        setLog       ] = React.useState([]);
+  const [preview,    setPreview   ] = React.useState(null);  // parsed assignments
+  const [errMsg,     setErrMsg    ] = React.useState("");
+  const [showKey,      setShowKey     ] = React.useState(false);
+  const [provider,     setProvider    ] = React.useState(() => localStorage.getItem("ai_provider")   || "openai");
+  const [apiKey,       setApiKey      ] = React.useState(() => localStorage.getItem("ai_api_key")    || "");
+  const [baseUrl,      setBaseUrl     ] = React.useState(() => localStorage.getItem("ai_base_url")   || "");
+  const [modelName,    setModelName   ] = React.useState(() => localStorage.getItem("ai_model_name") || "");
+  const [apiModalOpen, setApiModalOpen] = React.useState(false);
+  const logRef = React.useRef(null);
+
+  const PROVIDERS = {
+    openai:    { label:"OpenAI",             icon:"",   defaultUrl:"https://api.openai.com/v1/chat/completions",        defaultModel:"gpt-4o",                 docUrl:"https://platform.openai.com/api-keys",              format:"openai"    },
+    groq:      { label:"Groq",               icon:"",   defaultUrl:"https://api.groq.com/openai/v1/chat/completions", defaultModel:"llama-3.3-70b-versatile",docUrl:"https://console.groq.com/keys",                    format:"openai"    },
+    gemini:    { label:"Google Gemini",      icon:"",   defaultUrl:"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent", defaultModel:"gemini-2.0-flash", docUrl:"https://aistudio.google.com/apikey", format:"gemini" },
+    anthropic: { label:"Anthropic Claude",   icon:"",   defaultUrl:"https://api.anthropic.com/v1/messages",            defaultModel:"claude-opus-4-5",        docUrl:"https://console.anthropic.com/settings/keys",      format:"anthropic" },
+    custom:    { label:"Custom (OpenAI-compat)",icon:"",  defaultUrl:"",                                              defaultModel:"",                       docUrl:"",                                                 format:"openai"    },
+  };
+
+  const pConf = PROVIDERS[provider] || PROVIDERS.openai;
+  const effectiveUrl   = baseUrl   || pConf.defaultUrl;
+  const effectiveModel = modelName || pConf.defaultModel;
+
+  const save = (field, val) => {
+    const map = { provider:"ai_provider", apiKey:"ai_api_key", baseUrl:"ai_base_url", modelName:"ai_model_name" };
+    localStorage.setItem(map[field], val);
+    if (field==="provider")   { setProvider(val);   setBaseUrl(""); setModelName(""); localStorage.removeItem("ai_base_url"); localStorage.removeItem("ai_model_name"); }
+    if (field==="apiKey")     setApiKey(val);
+    if (field==="baseUrl")    setBaseUrl(val);
+    if (field==="modelName")  setModelName(val);
+  };
+
+  React.useEffect(() => { if (open) { setTargetSec(currentSec || ""); setSelectedSubIds(null); setStatus("idle"); setLog([]); setPreview(null); setErrMsg(""); } }, [open, currentSec]);
+  React.useEffect(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight; }, [log]);
+
+  if (!open) return null;
+
+  const addLog = msg => setLog(prev => [...prev, msg]);
+
+  /* ── Build occupied-teacher map from all OTHER sections/years ── */
+  const buildOccupied = (secId) => {
+    const occupied = {}; // teacherId → [{day, slotId, where}]
+    for (const [yId, yData] of Object.entries(data.years)) {
+      for (const [sId, secTT] of Object.entries(yData.timetable || {})) {
+        if (yId === yearId && sId === secId) continue;
+        const secName = (yData.sections.find(s=>s.id===sId)||{}).name||sId;
+        const yLabel  = "Year "+yId;
+        for (const [day, dayTT] of Object.entries(secTT||{})) {
+          for (const [slotId, cell] of Object.entries(dayTT||{})) {
+            if (cell && cell.teacherId && cell.isPrimary) {
+              if (!occupied[cell.teacherId]) occupied[cell.teacherId] = [];
+              occupied[cell.teacherId].push({ day, slotId, where: yLabel+" "+secName });
+            }
+          }
+        }
+      }
+    }
+    return occupied;
+  };
+
+  /* ── Validate AI output ── */
+  const validateAssignments = (assignments, secId) => {
+    const errors = [];
+    const occupied = buildOccupied(secId);
+    const slotSet  = new Set(yearData.timeSlots.map(s=>s.id));
+    const hourMap  = {}; // subjectId → count
+    const slotUsed = new Set(); // "day|slotId"
+
+    assignments.forEach((a, i) => {
+      const idx = i+1;
+      // Slot exists
+      if (!slotSet.has(a.slotId)) { errors.push(`#${idx}: slotId "${a.slotId}" not found`); return; }
+      // Day valid
+      if (!DAYS.includes(a.day)) { errors.push(`#${idx}: day "${a.day}" invalid`); return; }
+      // Subject exists
+      const sub = yearData.subjects.find(s=>s.id===a.subjectId);
+      if (!sub) { errors.push(`#${idx}: subjectId "${a.subjectId}" not found`); return; }
+      // Teacher exists & mapped (global pool + per-year subject map)
+      const tch = (data.teachers||[]).find(t=>t.id===a.teacherId);
+      if (!tch) { errors.push(`#${idx}: teacherId "${a.teacherId}" not found`); return; }
+      const tchSubIds = (yearData.teacherSubjectMap||{})[a.teacherId] || [];
+      if (!tchSubIds.includes(a.subjectId)) errors.push(`#${idx}: ${tch.name} not mapped to ${sub.code} in Year ${yearId}`);
+      // Teacher not occupied
+      const occ = (occupied[a.teacherId]||[]).find(o=>o.day===a.day&&o.slotId===a.slotId);
+      if (occ) errors.push(`#${idx}: ${tch.name} already teaching at ${a.day}/${a.slotId} in ${occ.where}`);
+      // Slot not double-booked in this section
+      const key = a.day+"|"+a.slotId;
+      if (slotUsed.has(key)) errors.push(`#${idx}: slot ${a.day}/${a.slotId} assigned twice`);
+      slotUsed.add(key);
+      // Span continuations fit
+      const slotIdx = yearData.timeSlots.findIndex(s=>s.id===a.slotId);
+      for (let k=1; k<(a.spanCount||1); k++) {
+        if (!yearData.timeSlots[slotIdx+k]) errors.push(`#${idx}: span overflows available slots`);
+      }
+      // Hours tracking
+      hourMap[a.subjectId] = (hourMap[a.subjectId]||0) + (a.spanCount||1);
+    });
+
+    // Hours overage (only for subjects in scope)
+    activeSubjects.forEach(s => {
+      const h = hourMap[s.id]||0;
+      if (h > s.hoursPerWeek) errors.push(`${s.code}: assigned ${h}h but limit is ${s.hoursPerWeek}h`);
+    });
+
+    return errors;
+  };
+
+  /* ── Active subjects for this generation run ── */
+  const activeSubjects = selectedSubIds === null
+    ? yearData.subjects
+    : yearData.subjects.filter(s => selectedSubIds.includes(s.id));
+
+  /* ── Active teachers: global teachers who teach at least one active subject in this year ── */
+  const subjectMap    = yearData.teacherSubjectMap || {};
+  const activeTeachers = (data.teachers || []).filter(t => {
+    const tSubIds = subjectMap[t.id] || [];
+    return tSubIds.some(sid => activeSubjects.some(s => s.id === sid));
+  });
+
+  /* ── Build prompt ── */
+  const buildPrompt = (secId) => {
+    const sec      = yearData.sections.find(s=>s.id===secId);
+    const yearName = ["First","Second","Third"][parseInt(yearId)-1]+" Year";
+    const occupied = buildOccupied(secId);
+
+    const teacherData = activeTeachers.map(t => ({
+      id: t.id, name: t.name,
+      teaches: (subjectMap[t.id]||[])
+        .filter(sid => activeSubjects.some(s=>s.id===sid))
+        .map(sid => {
+          const s = yearData.subjects.find(x=>x.id===sid);
+          return s ? s.code : sid;
+        })
+    }));
+
+    const occLines = Object.entries(occupied).map(([tid, slots]) => {
+      const t = (data.teachers||[]).find(t=>t.id===tid);
+      return (t?t.name:tid)+": "+slots.map(s=>s.day.slice(0,3)+" "+s.slotId).join(", ");
+    });
+
+    return `You are a college timetable scheduling AI. Generate a valid weekly timetable for one section.
+
+## Target Section
+Year: ${yearName} | Section: ${sec ? sec.name : secId} | Semester: ${data.semester || "Odd"}
+
+## Subjects to Schedule
+${JSON.stringify(activeSubjects.map(s=>({id:s.id,code:s.code,name:s.name,hoursPerWeek:s.hoursPerWeek,type:s.type})))}
+
+## Teachers (id, name, teaches — only teachers mapped to the above subjects)
+${JSON.stringify(teacherData)}
+
+## Time Slots Available (use these slotId values exactly)
+${JSON.stringify(yearData.timeSlots.map(s=>({id:s.id,time:s.startTime+"-"+s.endTime})))}
+
+## Days Available
+${DAYS.join(", ")}
+
+## Already Occupied Teacher Slots (DO NOT schedule these teachers at these slots)
+${occLines.length > 0 ? occLines.join("\n") : "None — no other sections scheduled yet."}
+
+## HARD CONSTRAINTS
+1. TEACHER CONFLICT: Never assign a teacher to a day+slotId in their "Already Occupied" list, or twice in this section.
+2. SECTION SLOT: Each day+slotId in this section can only appear once.
+3. HOURS LIMIT: Total spanCount per subject must equal EXACTLY its hoursPerWeek.
+4. PRACTICAL TYPE: type="practical" → sessionType="lab", spanCount=2. Next consecutive slot must also be free.
+5. THEORY TYPE: type="theory" → sessionType="theory", spanCount=1.
+6. TEACHER MAPPING: Only assign a teacher to subjects in their "teaches" list.
+
+## SOFT CONSTRAINTS
+1. Distribute each subject across different days.
+2. Place lab sessions in later slots where possible.
+3. Avoid back-to-back same subject on the same day.
+4. Balance teaching load across the week.
+
+## Output Format
+Return ONLY raw JSON, no markdown, no explanation:
+{
+  "assignments": [
+    { "day": "Monday", "slotId": "ts1", "subjectId": "s1", "teacherId": "t1", "sessionType": "theory", "spanCount": 1 }
+  ]
+}
+
+Every subject must reach exactly its hoursPerWeek. For spanCount=2, do not create a second assignment for the continuation slot.`;
+  };
+
+  /* ── Universal AI call with auto-retry on 429 ── */
+  const callAI = async (prompt) => {
+    const key  = apiKey.trim();
+    const url  = effectiveUrl;
+    const model= effectiveModel;
+    const fmt  = pConf.format;
+
+    if (!key) throw new Error("No API key entered.");
+    if (!url) throw new Error("No API endpoint URL — select a provider or enter a custom URL.");
+
+    const doFetch = async () => {
+      let res;
+      if (fmt === "anthropic") {
+        res = await fetch(url, {
+          method:"POST",
+          headers:{
+            "Content-Type":"application/json",
+            "x-api-key": key,
+            "anthropic-version": "2023-06-01",
+            "anthropic-dangerous-direct-browser-access": "true",
+          },
+          body: JSON.stringify({
+            model, max_tokens:4000,
+            system:"You are an expert college timetable scheduling system. Output valid JSON only — no markdown, no explanation.",
+            messages:[{ role:"user", content:prompt }],
+          }),
+        });
+      } else if (fmt === "gemini") {
+        const endpoint = url.replace("{model}", model) + "?key=" + key;
+        res = await fetch(endpoint, {
+          method:"POST",
+          headers:{ "Content-Type":"application/json" },
+          body: JSON.stringify({
+            contents:[{ parts:[{ text:"You are an expert college timetable scheduling system. Output valid JSON only — no markdown, no explanation.\n\n"+prompt }] }],
+            generationConfig:{ maxOutputTokens:4000, temperature:0.2 },
+          }),
+        });
+      } else {
+        res = await fetch(url, {
+          method:"POST",
+          headers:{
+            "Content-Type":"application/json",
+            "Authorization": "Bearer "+key,
+          },
+          body: JSON.stringify({
+            model, max_tokens:4000, temperature:0.2,
+            messages:[
+              { role:"system", content:"You are an expert college timetable scheduling system. Output valid JSON only — no markdown, no explanation." },
+              { role:"user",   content:prompt },
+            ],
+          }),
+        });
+      }
+      return res;
+    };
+
+    // Retry up to 3 times on 429 with exponential backoff
+    const delays = [15000, 30000, 60000];
+    for (let attempt = 0; attempt <= 3; attempt++) {
+      const res = await doFetch();
+      if (res.status === 429) {
+        if (attempt < 3) {
+          const wait = delays[attempt];
+          addLog(`Rate limit hit — waiting ${wait/1000}s before retry ${attempt+1}/3...`);
+          await new Promise(r => setTimeout(r, wait));
+          continue;
+        }
+        throw new Error("Rate limit persists after 3 retries. Try switching to Groq (free, fast) in API settings.");
+      }
+      if (!res.ok) {
+        const body = await res.json().catch(()=>({}));
+        const msg  = (body.error && body.error.message) || (body.message) || "HTTP "+res.status;
+        if (res.status === 401) throw new Error("Invalid API key — check your key and try again.");
+        if (res.status === 403) throw new Error("Access denied — check API key permissions.");
+        throw new Error("API error "+res.status+": "+msg);
+      }
+      const json = await res.json();
+      if (fmt === "anthropic") return (json.content||[]).map(b=>b.text||"").join("").trim();
+      if (fmt === "gemini")    return ((json.candidates||[])[0]?.content?.parts||[]).map(p=>p.text||"").join("").trim();
+      return json.choices?.[0]?.message?.content?.trim() || "";
+    }
+  };
+
+  const generate = async () => {
+    if (!targetSec) return;
+    setStatus("loading"); setLog([]); setPreview(null); setErrMsg("");
+
+    const sec = yearData.sections.find(s=>s.id===targetSec);
+    addLog("Target: "+( sec ? sec.name : targetSec));
+    addLog("Subjects: "+activeSubjects.map(s=>s.code+"("+s.hoursPerWeek+"h)").join(", "));
+    addLog("Teachers: "+activeTeachers.length+" teachers in scope");
+    addLog("Time slots: "+yearData.timeSlots.length+" slots × "+DAYS.length+" days");
+    addLog("Scanning cross-year teacher conflicts...");
+    addLog("Using "+pConf.label+" ("+effectiveModel+")...");
+
+    const occupied = buildOccupied(targetSec);
+    const conflictCount = Object.values(occupied).reduce((n,v)=>n+v.length,0);
+    addLog("Warning: "+conflictCount+" teacher-slots already occupied across other sections");
+
+    try {
+      const prompt = buildPrompt(targetSec);
+      const raw = await callAI(prompt);
+      addLog("Response received ("+raw.length+" chars)");
+      addLog("Parsing and validating...");
+
+      // Strip any accidental code fences
+      const clean = raw.replace(/^```[a-z]*\n?/,"").replace(/\n?```$/,"").trim();
+      let parsed;
+      try { parsed = JSON.parse(clean); }
+      catch(e) { throw new Error("AI returned invalid JSON: "+e.message+"\nRaw: "+raw.slice(0,300)); }
+
+      const assignments = parsed.assignments || [];
+      if (!Array.isArray(assignments) || assignments.length === 0)
+        throw new Error("AI returned no assignments.");
+
+      addLog(""+assignments.length+" slot assignments received");
+
+      const errors = validateAssignments(assignments, targetSec);
+      if (errors.length > 0) {
+        addLog("Warning: "+errors.length+" validation issue(s) found:");
+        errors.forEach(e => addLog("   • "+e));
+        addLog("Preview shown below — you can still apply or regenerate.");
+      } else {
+        addLog("All constraints validated — timetable is conflict-free!");
+      }
+
+      // Hours summary
+      const hourMap = {};
+      assignments.forEach(a => { hourMap[a.subjectId] = (hourMap[a.subjectId]||0) + (a.spanCount||1); });
+      activeSubjects.forEach(s => {
+        const h = hourMap[s.id]||0;
+        addLog("   "+s.code+": "+h+"/"+s.hoursPerWeek+"h "+(h===s.hoursPerWeek?"OK":h>s.hoursPerWeek?"over":"under"));
+      });
+
+      setPreview(assignments);
+      setStatus("done");
+    } catch(e) {
+      addLog("Error: "+e.message);
+      setErrMsg(e.message);
+      setStatus("error");
+    }
+  };
+
+  /* ── Apply the preview assignments ── */
+  const handleApply = () => {
+    if (!preview || !targetSec) return;
+    applyAITimetable(yearId, targetSec, preview);
+    onClose();
+  };
+
+  const ready = yearData.subjects.length > 0 && (data.teachers||[]).length > 0 && yearData.timeSlots.length > 0 && yearData.sections.length > 0;
+  const missingTeacherMaps = yearData.subjects.filter(s => !(data.teachers||[]).some(t=>(subjectMap[t.id]||[]).includes(s.id)));
+
+  /* ── Preview grid ── */
+  const PreviewGrid = () => {
+    if (!preview) return null;
+    const byDay = {};
+    DAYS.forEach(d => { byDay[d] = {}; });
+    preview.forEach(a => { byDay[a.day] = byDay[a.day]||{}; byDay[a.day][a.slotId] = a; });
+    return (
+      <div style={{ overflowX:"auto", marginTop:16 }}>
+        <div style={{ fontSize:11, fontWeight:700, color:"#555", marginBottom:8, textTransform:"uppercase", letterSpacing:"0.5px" }}>Generated Timetable Preview</div>
+        <table style={{ borderCollapse:"collapse", fontSize:10.5, width:"100%" }}>
+          <thead>
+            <tr style={{ background:"#F9FAFB" }}>
+              <th style={{ padding:"5px 8px", border:"1px solid #E6E3DB", color:"#888", fontWeight:700, fontSize:10 }}>Day</th>
+              {yearData.timeSlots.map(sl => (
+                <th key={sl.id} style={{ padding:"5px 6px", border:"1px solid #E6E3DB", color:"#555", fontWeight:700, fontSize:9.5, textAlign:"center" }}>
+                  {sl.startTime}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {DAYS.map(day => {
+              const skipSet = new Set();
+              const cells = [];
+              yearData.timeSlots.forEach((sl, idx) => {
+                if (skipSet.has(sl.id)) return;
+                const a = byDay[day][sl.id];
+                if (!a) { cells.push(<td key={sl.id} style={{ padding:3, border:"1px solid #F2F1EC", minWidth:55, height:38 }}></td>); return; }
+                const sub = yearData.subjects.find(s=>s.id===a.subjectId);
+                const tch = (data.teachers||[]).find(t=>t.id===a.teacherId);
+                const sc  = a.spanCount||1;
+                for (let k=1;k<sc;k++) { if (yearData.timeSlots[idx+k]) skipSet.add(yearData.timeSlots[idx+k].id); }
+                cells.push(
+                  <td key={sl.id} colSpan={sc} style={{ padding:3, border:"1px solid #E6E3DB", background:"#EFF6FF", verticalAlign:"top" }}>
+                    <div style={{ padding:"3px 5px", borderRadius:5, background:"#1E40AF", color:"#fff" }}>
+                      <div style={{ fontWeight:800, fontSize:10 }}>{sub?sub.code:"?"}</div>
+                      <div style={{ fontSize:9, opacity:.8 }}>{tch?_ini(tch.name):"—"}</div>
+                    </div>
+                  </td>
+                );
+              });
+              return (
+                <tr key={day}>
+                  <td style={{ padding:"4px 8px", border:"1px solid #E6E3DB", fontWeight:700, fontSize:10, color:"#555", background:"#FAFAFA", whiteSpace:"nowrap" }}>{DAY_SHORT[day]}</td>
+                  {cells}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    );
+  };
+
+  /* ── API Settings mini-modal ── */
+  const ApiSettingsModal = () => (
+    <div style={{
+      position:"fixed", inset:0, zIndex:3000,
+      display:"flex", alignItems:"flex-end", justifyContent:"center",
+      padding:"0 0 0 0",
+    }} onClick={e => { if (e.target === e.currentTarget) setApiModalOpen(false); }}>
+      {/* backdrop */}
+      <div style={{ position:"absolute", inset:0, background:"rgba(0,0,0,0.35)", backdropFilter:"blur(2px)" }} onClick={() => setApiModalOpen(false)} />
+      {/* panel */}
+      <div style={{
+        position:"relative", zIndex:1, background:"#fff",
+        borderRadius:"16px 16px 0 0", width:"100%", maxWidth:640,
+        padding:"24px 24px 28px", boxShadow:"0 -8px 40px rgba(0,0,0,0.18)",
+        maxHeight:"80vh", overflowY:"auto",
+      }}>
+        {/* drag handle */}
+        <div style={{ width:36, height:4, borderRadius:99, background:"#D1D5DB", margin:"0 auto 20px" }} />
+
+        {/* header */}
+        <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:18 }}>
+          <div>
+            <div style={{ fontWeight:800, fontSize:15, color:"#111", letterSpacing:"-0.3px" }}>API Connection</div>
+            <div style={{ fontSize:12, color:"#999", marginTop:2 }}>Connect any OpenAI-compatible AI agent</div>
+          </div>
+          <button onClick={() => setApiModalOpen(false)} style={{
+            background:"#F9FAFB", border:"none", borderRadius:99, width:30, height:30,
+            cursor:"pointer", fontSize:14, color:"#666", display:"flex", alignItems:"center", justifyContent:"center",
+          }}>✕</button>
+        </div>
+
+        {/* Provider chips */}
+        <div style={{ display:"flex", gap:7, overflowX:"auto", paddingBottom:4, marginBottom:16 }}>
+          {Object.entries(PROVIDERS).map(([key, p]) => (
+            <button key={key} onClick={() => save("provider", key)} style={{
+              padding:"6px 14px", borderRadius:99, border:"none", cursor:"pointer",
+              fontFamily:"inherit", fontSize:12, fontWeight:700, whiteSpace:"nowrap",
+              flexShrink:0,
+              background: provider===key ? "#1E40AF" : "#F3F4F6",
+              color:      provider===key ? "#fff"    : "#555",
+              boxShadow:  provider===key ? "0 2px 8px rgba(21,87,160,0.25)" : "none",
+              transition:"all .15s",
+            }}>{p.label}</button>
+          ))}
+        </div>
+
+        {/* API Key */}
+        <div style={{ marginBottom:14 }}>
+          <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:6 }}>
+            <span style={{ fontSize:11.5, fontWeight:700, color:"#444", textTransform:"uppercase", letterSpacing:"0.5px" }}>API Key</span>
+            {pConf.docUrl && (
+              <a href={pConf.docUrl} target="_blank" rel="noreferrer"
+                style={{ fontSize:11.5, color:"#1E40AF", fontWeight:600, textDecoration:"none" }}>
+                Get key →
+              </a>
+            )}
+          </div>
+          <div style={{ display:"flex", gap:7 }}>
+            <input
+              type={showKey ? "text" : "password"}
+              placeholder={
+                provider==="gemini"    ? "AIza..." :
+                provider==="groq"      ? "gsk_..." :
+                provider==="anthropic" ? "sk-ant-..." : "sk-..."
+              }
+              value={apiKey}
+              onChange={e => save("apiKey", e.target.value)}
+              style={{
+                flex:1, padding:"9px 13px", borderRadius:9, fontFamily:"monospace", fontSize:13,
+                border:"1.5px solid "+(apiKey ? "#BAD890" : "#D1D5DB"),
+                background:"#FAFAFA", outline:"none", color:"#111",
+              }}
+            />
+            <button onClick={() => setShowKey(s => !s)} style={{
+              padding:"9px 13px", borderRadius:9, border:"1.5px solid #DDD9D0",
+              background:"#F9FAFB", cursor:"pointer", fontSize:12, fontWeight:700,
+              fontFamily:"inherit", color:"#555",
+            }}>{showKey ? "Hide" : "Show"}</button>
+            {apiKey && (
+              <button onClick={() => save("apiKey", "")} style={{
+                padding:"9px 13px", borderRadius:9, border:"1.5px solid #F4C0AE",
+                background:"#FEF0EE", color:"#C0392B", cursor:"pointer", fontSize:12,
+                fontFamily:"inherit",
+              }}>✕</button>
+            )}
+          </div>
+        </div>
+
+        {/* Model + Base URL row */}
+        <div style={{ display:"flex", gap:10, flexWrap:"wrap", marginBottom:14 }}>
+          <div style={{ flex:"1 1 140px" }}>
+            <div style={{ fontSize:11.5, fontWeight:700, color:"#444", textTransform:"uppercase", letterSpacing:"0.5px", marginBottom:6 }}>Model</div>
+            <input
+              type="text" placeholder={pConf.defaultModel}
+              value={modelName} onChange={e => save("modelName", e.target.value)}
+              style={{ width:"100%", padding:"9px 12px", borderRadius:9, fontFamily:"monospace", fontSize:12, border:"1.5px solid #DDD9D0", background:"#FAFAFA", outline:"none", color:"#333", boxSizing:"border-box" }}
+            />
+            <div style={{ fontSize:10.5, color:"#bbb", marginTop:3 }}>Default: {pConf.defaultModel}</div>
+          </div>
+          {(provider === "custom" || baseUrl !== "") && (
+            <div style={{ flex:"2 1 200px" }}>
+              <div style={{ fontSize:11.5, fontWeight:700, color:"#444", textTransform:"uppercase", letterSpacing:"0.5px", marginBottom:6 }}>Base URL</div>
+              <input
+                type="text" placeholder={pConf.defaultUrl || "https://your-endpoint/v1/chat/completions"}
+                value={baseUrl} onChange={e => save("baseUrl", e.target.value)}
+                style={{ width:"100%", padding:"9px 12px", borderRadius:9, fontFamily:"monospace", fontSize:11.5, border:"1.5px solid #DDD9D0", background:"#FAFAFA", outline:"none", color:"#333", boxSizing:"border-box" }}
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Status + close */}
+        <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", paddingTop:12, borderTop:"1px solid #F2F1EC" }}>
+          <div style={{ display:"flex", alignItems:"center", gap:7, fontSize:12, color: apiKey ? "#356410" : "#aaa", fontWeight:600 }}>
+            <span style={{ fontSize:10, lineHeight:1 }}>{apiKey ? "●" : "○"}</span>
+            <span>{apiKey ? pConf.label+" connected · "+effectiveModel : "No API key — generation disabled"}</span>
+          </div>
+          <button onClick={() => setApiModalOpen(false)} style={{
+            padding:"8px 20px", borderRadius:9, background:"#1E40AF", color:"#fff",
+            border:"none", cursor:"pointer", fontWeight:700, fontSize:13, fontFamily:"inherit",
+          }}>Done</button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      {apiModalOpen && <ApiSettingsModal />}
+      <div className="modal modal-open" style={{ zIndex:2000 }} onClick={e => { if(e.target===e.currentTarget && !apiModalOpen) onClose(); }}>
+        <div className="modal-box" style={{ maxWidth:720, maxHeight:"90vh", display:"flex", flexDirection:"column", padding:0, overflow:"hidden" }}>
+
+          {/* ── Scrollable body ── */}
+          <div style={{ flex:1, overflowY:"auto", padding:"24px 28px 16px" }}>
+
+            {/* Header */}
+            <div style={{ display:"flex", alignItems:"flex-start", justifyContent:"space-between", marginBottom:20 }}>
+              <div>
+                <div style={{ fontWeight:900, fontSize:18, color:"#111", letterSpacing:"-0.4px", lineHeight:1.1 }}>
+                  AI Timetable Generator
+                </div>
+                <div style={{ fontSize:12.5, color:"#999", marginTop:4 }}>
+                  Generates a conflict-free timetable using your configured AI agent.
+                </div>
+              </div>
+              <button onClick={onClose} style={{
+                background:"#F9FAFB", border:"none", borderRadius:99, width:32, height:32,
+                cursor:"pointer", fontSize:15, color:"#666", display:"flex", alignItems:"center", justifyContent:"center", flexShrink:0,
+              }}>✕</button>
+            </div>
+
+            {/* Prerequisites check */}
+            {!ready ? (
+              <div style={{ background:"#FFF8F0", border:"1px solid #FDDCB5", borderRadius:10, padding:"14px 16px", marginBottom:16 }}>
+                <div style={{ fontWeight:700, color:"#8A4A00", fontSize:13, marginBottom:8 }}>Prerequisites missing</div>
+                {yearData.subjects.length === 0 && <div style={{ fontSize:12.5, color:"#8A4A00" }}>• No subjects added — go to the Subjects tab first.</div>}
+                {(data.teachers||[]).length === 0 && <div style={{ fontSize:12.5, color:"#8A4A00" }}>• No teachers added — go to the Teachers tab first.</div>}
+                {yearData.timeSlots.length === 0 && <div style={{ fontSize:12.5, color:"#8A4A00" }}>• No time slots defined — go to the Time Slots tab first.</div>}
+                {yearData.sections.length === 0 && <div style={{ fontSize:12.5, color:"#8A4A00" }}>• No sections created — go to the Sections tab first.</div>}
+              </div>
+            ) : (
+              <>
+                {/* Unmapped subjects warning */}
+                {missingTeacherMaps.length > 0 && (
+                  <div style={{ background:"#FFF8F0", border:"1px solid #FDDCB5", borderRadius:10, padding:"10px 14px", marginBottom:14, fontSize:12 }}>
+                    <strong style={{ color:"#8A4A00" }}>Unmapped subjects:</strong> {missingTeacherMaps.map(s=>s.code).join(", ")} — no teacher assigned. AI will skip them.
+                  </div>
+                )}
+
+                {/* No key banner */}
+                {!apiKey && (
+                  <div style={{
+                    display:"flex", alignItems:"center", justifyContent:"space-between",
+                    background:"#FFF8F0", border:"1px solid #FDDCB5", borderRadius:10,
+                    padding:"11px 14px", marginBottom:16, gap:12,
+                  }}>
+                    <div style={{ fontSize:12.5, color:"#8A4A00", fontWeight:600 }}>
+                      No API key configured — connect an AI agent to generate.
+                    </div>
+                    <button onClick={() => setApiModalOpen(true)} style={{
+                      padding:"7px 16px", borderRadius:8, background:"#1E40AF", color:"#fff",
+                      border:"none", cursor:"pointer", fontWeight:700, fontSize:12, fontFamily:"inherit", flexShrink:0,
+                    }}>Configure API</button>
+                  </div>
+                )}
+
+                {/* Section selector */}
+                <div style={{ marginBottom:18 }}>
+                  <div style={{ fontSize:11.5, fontWeight:700, color:"#555", marginBottom:8, textTransform:"uppercase", letterSpacing:"0.5px" }}>
+                    Generate for section
+                  </div>
+                  <div style={{ display:"flex", gap:8, flexWrap:"wrap" }}>
+                    {yearData.sections.map(sec => (
+                      <button key={sec.id} onClick={() => status==="idle" && setTargetSec(sec.id)} style={{
+                        padding:"9px 20px", borderRadius:9, fontSize:13, cursor:"pointer",
+                        fontFamily:"inherit", fontWeight: targetSec===sec.id ? 800 : 500,
+                        background: targetSec===sec.id ? "#1E40AF" : "#F9FAFB",
+                        color:      targetSec===sec.id ? "#fff"    : "#333",
+                        border:     targetSec===sec.id ? "none"    : "1.5px solid #DDD9D0",
+                      }}>{sec.name}</button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Subject selection */}
+                <div style={{ marginBottom:18 }}>
+                  <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:8 }}>
+                    <div style={{ fontSize:11.5, fontWeight:700, color:"#555", textTransform:"uppercase", letterSpacing:"0.5px" }}>
+                      Subjects to generate &nbsp;
+                      <span style={{ fontWeight:500, color:"#aaa", textTransform:"none", letterSpacing:0 }}>
+                        ({activeSubjects.length} of {yearData.subjects.length} selected)
+                      </span>
+                    </div>
+                    <div style={{ display:"flex", gap:8 }}>
+                      <button onClick={() => setSelectedSubIds(null)} style={{
+                        fontSize:11, fontWeight:700, color: selectedSubIds===null ? "#1E40AF" : "#aaa",
+                        background:"none", border:"none", cursor:"pointer", fontFamily:"inherit",
+                        textDecoration: selectedSubIds===null ? "underline" : "none",
+                      }}>All</button>
+                      <button onClick={() => setSelectedSubIds([])} style={{
+                        fontSize:11, fontWeight:700, color: (selectedSubIds!==null && selectedSubIds.length===0) ? "#8E3519" : "#aaa",
+                        background:"none", border:"none", cursor:"pointer", fontFamily:"inherit",
+                        textDecoration: (selectedSubIds!==null && selectedSubIds.length===0) ? "underline" : "none",
+                      }}>None</button>
+                    </div>
+                  </div>
+                  <div style={{ display:"flex", gap:8, flexWrap:"wrap" }}>
+                    {yearData.subjects.map(s => {
+                      const isSelected = selectedSubIds === null || selectedSubIds.includes(s.id);
+                      const hasTch     = (data.teachers||[]).some(t=>(subjectMap[t.id]||[]).includes(s.id));
+                      return (
+                        <button key={s.id} onClick={() => {
+                          if (status !== "idle") return;
+                          if (selectedSubIds === null) {
+                            // switch from "all" to explicit — deselect this one
+                            setSelectedSubIds(yearData.subjects.filter(x=>x.id!==s.id).map(x=>x.id));
+                          } else {
+                            setSelectedSubIds(prev =>
+                              prev.includes(s.id) ? prev.filter(x=>x!==s.id) : [...prev, s.id]
+                            );
+                          }
+                        }} style={{
+                          padding:"7px 14px", borderRadius:9, fontSize:12.5, cursor: status==="idle" ? "pointer" : "default",
+                          fontFamily:"inherit", fontWeight: isSelected ? 700 : 400,
+                          border:`1.5px solid ${isSelected ? "#1E40AF" : "#E0DED8"}`,
+                          background: isSelected ? "#EFF6FF" : "#F9FAFB",
+                          color: isSelected ? "#1E40AF" : "#aaa",
+                          display:"flex", alignItems:"center", gap:7, transition:"all .15s",
+                          opacity: hasTch ? 1 : 0.6,
+                        }}>
+                          {isSelected && <span style={{ width:13, height:13, borderRadius:"50%", background:"#1E40AF", display:"inline-flex", alignItems:"center", justifyContent:"center", color:"#fff", fontSize:8, fontWeight:900, flexShrink:0 }}>✓</span>}
+                          <span>{s.code || s.name}</span>
+                          <TypePill type={s.type||"theory"} />
+                          {!hasTch && <span style={{ fontSize:10, color:"#E88A00", fontWeight:700 }}>no teacher</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {selectedSubIds !== null && selectedSubIds.length === 0 && (
+                    <div style={{ marginTop:8, fontSize:12, color:"#8E3519", fontWeight:600 }}>Select at least one subject to generate.</div>
+                  )}
+                </div>
+
+                {/* Data summary */}
+                <div style={{
+                  display:"grid", gridTemplateColumns:"repeat(4,1fr)", gap:8, marginBottom:18,
+                  background:"#F9FAFB", borderRadius:10, padding:"12px 14px",
+                }}>
+                  {[["Subjects",activeSubjects.length],["Teachers",activeTeachers.length],["Time Slots",yearData.timeSlots.length],["Days",DAYS.length]].map(([label,val]) => (
+                    <div key={label} style={{ textAlign:"center" }}>
+                      <div style={{ fontSize:20, fontWeight:900, color:"#1E40AF" }}>{val}</div>
+                      <div style={{ fontSize:10.5, color:"#888", marginTop:2 }}>{label}</div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Constraints */}
+                <div style={{ background:"#EFF6FF", border:"1px solid #B8D4F0", borderRadius:10, padding:"12px 16px", marginBottom:18, fontSize:12 }}>
+                  <div style={{ fontWeight:700, color:"#1E3A8A", marginBottom:6 }}>Constraints enforced:</div>
+                  <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:"4px 16px", color:"#1E40AF" }}>
+                    <div>✓ Cross-year teacher conflicts</div>
+                    <div>✓ Hours-per-week limits per subject</div>
+                    <div>✓ Lab sessions span 2+ consecutive slots</div>
+                    <div>✓ Teacher → subject mapping</div>
+                    <div>✓ One subject per slot per section</div>
+                    <div>✓ Even distribution across week</div>
+                  </div>
+                </div>
+
+                {/* Generate button */}
+                {status === "idle" && (
+                  (() => {
+                    const canGen = targetSec && apiKey && effectiveUrl && activeSubjects.length > 0;
+                    const btnLabel = !apiKey ? "API key required — configure below"
+                      : !targetSec ? "Select a section above"
+                      : activeSubjects.length === 0 ? "Select at least one subject"
+                      : "Generate Timetable";
+                    return (
+                      <button onClick={generate} disabled={!canGen} style={{
+                        width:"100%", padding:"13px", borderRadius:10, fontSize:14,
+                        fontWeight:800, cursor: canGen ? "pointer" : "not-allowed",
+                        background: canGen ? "linear-gradient(135deg,#1557A0,#0C447C)" : "#E8E6E0",
+                        color: canGen ? "#fff" : "#aaa",
+                        border:"none", fontFamily:"inherit", letterSpacing:"-0.2px", transition:"all .2s",
+                      }}>{btnLabel}</button>
+                    );
+                  })()
+                )}
+
+                {/* Log output */}
+                {log.length > 0 && (
+                  <div ref={logRef} style={{
+                    background:"#0D1117", borderRadius:10, padding:"14px 16px",
+                    fontFamily:"'Courier New',monospace", fontSize:11.5, color:"#58D68D",
+                    maxHeight:190, overflowY:"auto", lineHeight:1.7, marginTop:14,
+                  }}>
+                    {log.map((l,i) => <div key={i}>{l}</div>)}
+                    {status==="loading" && <div style={{ color:"#F4D03F" }}>Generating...</div>}
+                  </div>
+                )}
+
+                {/* Preview */}
+                {status === "done" && preview && (
+                  <>
+                    <PreviewGrid />
+                    <div style={{ display:"flex", gap:10, marginTop:16 }}>
+                      <button onClick={handleApply} style={{
+                        flex:1, padding:"12px", borderRadius:10, fontSize:14, fontWeight:800,
+                        background:"#1E40AF", color:"#fff", border:"none", cursor:"pointer", fontFamily:"inherit",
+                      }}>Apply to Timetable</button>
+                      <button onClick={() => { setStatus("idle"); setLog([]); setPreview(null); }} style={{
+                        padding:"12px 22px", borderRadius:10, fontSize:13, fontWeight:600,
+                        background:"#F9FAFB", color:"#333", border:"1.5px solid #DDD9D0",
+                        cursor:"pointer", fontFamily:"inherit",
+                      }}>Regenerate</button>
+                    </div>
+                  </>
+                )}
+
+                {status === "error" && (
+                  <button onClick={() => { setStatus("idle"); setLog([]); setErrMsg(""); }} style={{
+                    marginTop:12, padding:"11px 22px", borderRadius:10, fontSize:13, fontWeight:700,
+                    background:"#F9FAFB", color:"#333", border:"1.5px solid #DDD9D0",
+                    cursor:"pointer", fontFamily:"inherit", width:"100%",
+                  }}>Try Again</button>
+                )}
+              </>
+            )}
+          </div>
+
+          {/* ── Footer ── */}
+          <div style={{
+            borderTop:"1px solid #E6E3DB", padding:"12px 20px",
+            display:"flex", alignItems:"center", justifyContent:"space-between",
+            background:"#FAFAFA", flexShrink:0,
+          }}>
+            <div style={{ fontSize:12, color:"#aaa" }}>
+              {apiKey
+                ? <span>Connected: <strong style={{ color:"#1E40AF" }}>{pConf.label}</strong> · {effectiveModel}</span>
+                : <span>No AI agent connected</span>
+              }
+            </div>
+            <button onClick={() => setApiModalOpen(true)} style={{
+              display:"flex", alignItems:"center", gap:7, padding:"7px 14px",
+              borderRadius:8, background: apiKey ? "#F0F6FF" : "#FFF8F0",
+              border:"1.5px solid "+(apiKey ? "#BFDBFE" : "#FDDCB5"),
+              cursor:"pointer", fontFamily:"inherit", fontSize:12.5, fontWeight:700,
+              color: apiKey ? "#1E40AF" : "#8A4A00",
+            }}>
+              <span style={{ fontSize:11, lineHeight:1 }}>{apiKey ? "●" : "○"}</span>
+              API
+            </button>
+          </div>
+
+        </div>
+      </div>
+    </>
+  );
+}
+
+function TimetableTab({
+  data, yearData, yearId, semester, currentSec, setActiveSec,
+  editingCell, setEditingCell, cellDraft, setCellDraft,
+  conflict, setConflict, hoursAlert, setHoursAlert,
+  getCell, setCell, colorMap, applyAITimetable,
+}) {
+  const roman = ROMAN[yearId];
+  const [aiOpen, setAiOpen] = React.useState(false);
+
+  const subjectById    = id  => yearData.subjects.find(s => s.id === id);
+  const teacherById    = id  => (data.teachers||[]).find(t => t.id === id);
+  const teachersForSub = sid => (data.teachers||[]).filter(t => (yearData.teacherSubjectMap?.[t.id]||[]).includes(sid));
+  const slotIndexOf    = slotId => yearData.timeSlots.findIndex(s => s.id === slotId);
+  const hoursFor       = (secId, subjectId) => getScheduledHours(yearData, secId, subjectId);
+
+  const getCellColor = (cell, sub) => {
+    if (!cell) return null;
+    if (!cell.subjectId && cell.sessionType) {
+      const st = SESSION_TYPES.find(s => s.value === cell.sessionType);
+      return st ? { bg: st.bg, text: st.text, border: st.border } : COLOR_PALETTE.gray;
+    }
+    if (sub) return COLOR_PALETTE[colorMap[sub.id]] || COLOR_PALETTE.gray;
+    return null;
+  };
+
+  /* ── open cell editor ── */
+  const openCell = (secId, day, slotId) => {
+    const cell = getCell(yearId, secId, day, slotId);
+    if (cell && cell.isContinued) {
+      const primary = getCell(yearId, secId, day, cell.primarySlotId);
+      setCellDraft({
+        sessionType: (primary && primary.sessionType) || "theory",
+        subjectId:   (primary && primary.subjectId)   || "",
+        teacherId:   (primary && primary.teacherId)   || "",
+        spanCount:   (primary && primary.spanCount)   || 1,
+      });
+      const c = primary && primary.teacherId
+        ? checkTeacherConflict(data, yearId, secId, day, cell.primarySlotId, primary.teacherId)
+        : "ok";
+      setConflict(c); setHoursAlert(null);
+      setEditingCell({ secId, day, slotId: cell.primarySlotId });
+      return;
+    }
+    setCellDraft({
+      sessionType: (cell && cell.sessionType) || "theory",
+      subjectId:   (cell && cell.subjectId)   || "",
+      teacherId:   (cell && cell.teacherId)   || "",
+      spanCount:   (cell && cell.spanCount)   || 1,
+    });
+    const c = cell && cell.teacherId
+      ? checkTeacherConflict(data, yearId, secId, day, slotId, cell.teacherId)
+      : "ok";
+    setConflict(c); setHoursAlert(null);
+    setEditingCell({ secId, day, slotId });
+  };
+
+  const handleSessionTypeChange = newType => {
+    const st = SESSION_TYPES.find(s => s.value === newType);
+    setCellDraft(d => ({
+      ...d,
+      sessionType: newType,
+      spanCount:   st ? st.defaultSpan : 1,
+      subjectId:   STANDALONE_SESSIONS.includes(newType) ? "" : d.subjectId,
+      teacherId:   STANDALONE_SESSIONS.includes(newType) ? "" : d.teacherId,
+    }));
+    setConflict("ok"); setHoursAlert(null);
+  };
+
+  const handleTeacherChange = teacherId => {
+    setCellDraft(d => ({ ...d, teacherId }));
+    if (teacherId && editingCell) {
+      setConflict(checkTeacherConflict(data, yearId, editingCell.secId, editingCell.day, editingCell.slotId, teacherId));
+    } else {
+      setConflict("ok");
+    }
+    setHoursAlert(null);
+  };
+
+  const handleSubjectChange = subjectId => {
+    const sub = subjectById(subjectId);
+    const newST = (sub && sub.type === "practical" && cellDraft.sessionType === "theory") ? "lab" : cellDraft.sessionType;
+    const st = SESSION_TYPES.find(s => s.value === newST);
+
+    /* Auto-detect teacher: if exactly one teacher is mapped to this subject, select them immediately */
+    const availableTeachers = subjectId ? teachersForSub(subjectId) : [];
+    const autoTeacherId = availableTeachers.length === 1 ? availableTeachers[0].id : "";
+
+    setCellDraft(d => ({
+      ...d,
+      subjectId,
+      teacherId:   autoTeacherId,
+      sessionType: newST,
+      spanCount:   st ? st.defaultSpan : d.spanCount,
+    }));
+
+    /* Run conflict check immediately if teacher was auto-filled */
+    if (autoTeacherId && editingCell) {
+      setConflict(checkTeacherConflict(data, yearId, editingCell.secId, editingCell.day, editingCell.slotId, autoTeacherId));
+    } else {
+      setConflict("ok");
+    }
+    setHoursAlert(null);
+  };
+
+  /* ── save cell ── */
+  const saveCell = () => {
+    if (!editingCell) return;
+    const { sessionType, subjectId, teacherId, spanCount } = cellDraft;
+    const slotIdx = slotIndexOf(editingCell.slotId);
+
+    /* validate span */
+    for (let i = 1; i < spanCount; i++) {
+      const ns = yearData.timeSlots[slotIdx + i];
+      if (!ns) {
+        setHoursAlert("Cannot span " + spanCount + " slots — not enough slots available from this position.");
+        return;
+      }
+      const nc = getCell(yearId, editingCell.secId, editingCell.day, ns.id);
+      if (nc && !nc.isContinued) {
+        setHoursAlert("Slot " + ns.startTime + "\u2013" + ns.endTime + " is already occupied.");
+        return;
+      }
+    }
+
+    /* subject checks */
+    if (needsSubject(sessionType) && subjectId) {
+      const finalC = teacherId
+        ? checkTeacherConflict(data, yearId, editingCell.secId, editingCell.day, editingCell.slotId, teacherId)
+        : "ok";
+      if (finalC === "block" || finalC === "block-other-year") { setConflict(finalC); return; }
+
+      const sub = subjectById(subjectId);
+      const existing = getCell(yearId, editingCell.secId, editingCell.day, editingCell.slotId);
+      let curH = hoursFor(editingCell.secId, subjectId);
+      if (existing && existing.subjectId === subjectId && existing.isPrimary) {
+        curH -= (existing.spanCount || (sub && sub.type === "practical" ? 2 : 1));
+      }
+      if (sub && curH + spanCount > sub.hoursPerWeek) {
+        setHoursAlert(
+          "Cannot assign " + sub.code + " \u2014 would exceed " + sub.hoursPerWeek + "h weekly quota " +
+          "(" + curH + "h + " + spanCount + "h = " + (curH + spanCount) + "h)."
+        );
+        return;
+      }
+    }
+
+    /* clear old continuation slots */
+    const oldCell = getCell(yearId, editingCell.secId, editingCell.day, editingCell.slotId);
+    if (oldCell && oldCell.isPrimary) {
+      const oldSpan = oldCell.spanCount || (oldCell.continuedSlotId ? 2 : 1);
+      for (let i = 1; i < oldSpan; i++) {
+        const os = yearData.timeSlots[slotIdx + i];
+        if (os) setCell(yearId, editingCell.secId, editingCell.day, os.id, null);
+      }
+      if (oldCell.continuedSlotId) {
+        setCell(yearId, editingCell.secId, editingCell.day, oldCell.continuedSlotId, null);
+      }
+    }
+
+    /* write primary cell */
+    const sub = subjectId ? subjectById(subjectId) : null;
+    const tch = teacherId ? teacherById(teacherId) : null;
+    setCell(yearId, editingCell.secId, editingCell.day, editingCell.slotId, {
+      sessionType,
+      subjectId:   subjectId || null,
+      teacherId:   teacherId || null,
+      subjectCode: sub ? sub.code : "",
+      teacherShort: tch ? _ini(tch.name) : "",
+      spanCount,
+      isPrimary:   true,
+      isContinued: false,
+    });
+
+    /* write continuation cells */
+    for (let i = 1; i < spanCount; i++) {
+      const cs = yearData.timeSlots[slotIdx + i];
+      if (cs) {
+        setCell(yearId, editingCell.secId, editingCell.day, cs.id, {
+          sessionType,
+          subjectId:   subjectId || null,
+          teacherId:   teacherId || null,
+          spanCount:   1,
+          isPrimary:   false,
+          isContinued: true,
+          primarySlotId: editingCell.slotId,
+        });
+      }
+    }
+
+    setEditingCell(null); setConflict("ok"); setHoursAlert(null);
+  };
+
+  /* ── clear cell ── */
+  const clearCell = () => {
+    if (!editingCell) return;
+    const cell = getCell(yearId, editingCell.secId, editingCell.day, editingCell.slotId);
+    if (cell && cell.isPrimary) {
+      const span = cell.spanCount || (cell.continuedSlotId ? 2 : 1);
+      const si = slotIndexOf(editingCell.slotId);
+      for (let i = 1; i < span; i++) {
+        const cs = yearData.timeSlots[si + i];
+        if (cs) setCell(yearId, editingCell.secId, editingCell.day, cs.id, null);
+      }
+      if (cell.continuedSlotId) {
+        setCell(yearId, editingCell.secId, editingCell.day, cell.continuedSlotId, null);
+      }
+    }
+    setCell(yearId, editingCell.secId, editingCell.day, editingCell.slotId, null);
+    setEditingCell(null); setConflict("ok"); setHoursAlert(null);
+  };
+
+  const cancelEdit = () => { setEditingCell(null); setConflict("ok"); setHoursAlert(null); };
+
+  if (yearData.sections.length === 0 || yearData.timeSlots.length === 0) {
+    return (
+      <Card style={{ textAlign:"center", padding:"3rem" }}>
+        <p style={{ color:"#bbb", fontSize:14, margin:0 }}>
+          Add at least one section and one time slot before configuring the timetable.
+        </p>
+      </Card>
+    );
+  }
+
+  const activeSec = yearData.sections.find(s => s.id === currentSec);
+
+  return (
+    <div style={{ display:"flex", flexDirection:"column", gap:18 }}>
+
+      {/* ── Header: Program + Roman + SEC 'name' ── */}
+      {activeSec && (
+        <div style={{ background:"#fff", borderRadius:10, padding:"10px 20px", border:"1px solid #E6E3DB", textAlign:"center" }}>
+          <div style={{ fontSize:16, fontWeight:900, color:"#111", letterSpacing:"-0.3px" }}>
+            {data.programName || "BCA"} {roman} SEC &apos;{activeSec.name}&apos;
+          </div>
+          <div style={{ fontSize:12, color:"#888", marginTop:3 }}>
+            {data.semester} Semester &nbsp;&middot;&nbsp; {data.academicYear}
+          </div>
+        </div>
+      )}
+
+      {/* ── Section selector + Export ── */}
+      <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", flexWrap:"wrap", gap:12 }}>
+        <div style={{ display:"flex", gap:8, alignItems:"center", flexWrap:"wrap" }}>
+          <span style={{ fontSize:12.5, color:"#888", fontWeight:700 }}>Section:</span>
+          {yearData.sections.map(sec => (
+            <button key={sec.id} onClick={() => setActiveSec(sec.id)} style={{
+              padding:"8px 18px", fontSize:13, cursor:"pointer", fontFamily:"inherit", borderRadius:9,
+              fontWeight: currentSec === sec.id ? 800 : 500,
+              background: currentSec === sec.id ? "#1E40AF" : "#fff",
+              color:      currentSec === sec.id ? "#fff"    : "#111827",
+              border:     currentSec === sec.id ? "none"    : "1.5px solid #DDD9D0",
+              boxShadow:  currentSec === sec.id ? "0 2px 8px rgba(21,87,160,0.2)" : "none",
+              transition: "all .15s",
+            }}>{sec.name} ({roman})</button>
+          ))}
+        </div>
+        <div style={{ display:"flex", gap:8 }}>
+          <button onClick={() => setAiOpen(true)} style={{
+            padding:"9px 18px", fontSize:13, cursor:"pointer", fontFamily:"inherit", borderRadius:9,
+            fontWeight:700,
+            background:"linear-gradient(135deg,#1557A0,#0C447C)",
+            color:"#fff", border:"none",
+            display:"flex", alignItems:"center", gap:7, boxShadow:"0 2px 8px rgba(21,87,160,0.25)",
+          }}>Auto Generate</button>
+          <button onClick={() => exportPDF(data, yearData, yearId)} style={{
+            padding:"9px 18px", fontSize:13, cursor:"pointer", fontFamily:"inherit", borderRadius:9,
+            fontWeight:700, background:"#fff", color:"#111827", border:"1.5px solid #DDD9D0",
+            display:"flex", alignItems:"center", gap:7, boxShadow:"0 1px 4px rgba(0,0,0,0.06)",
+          }}>Export PDF</button>
+        </div>
+      </div>
+
+      {/* ── CC strip ── */}
+      {activeSec && (activeSec.coordinators || []).length > 0 && (
+        <div style={{
+          background:"#EFF6FF", borderRadius:10, padding:"10px 16px",
+          border:"1px solid #B8D4F0", display:"flex", alignItems:"center", gap:10, flexWrap:"wrap",
+        }}>
+          <span style={{ fontSize:12, fontWeight:700, color:"#1E40AF", flexShrink:0 }}>
+            Class Coordinator{(activeSec.coordinators || []).length > 1 ? "s" : ""}:
+          </span>
+          {(activeSec.coordinators || []).map((cc, i) => {
+            const tch = (data.teachers||[]).find(t => t.id === cc.teacherId);
+            return tch ? (
+              <React.Fragment key={cc.id}>
+                {i > 0 && <span style={{ color:"#888" }}>&amp;</span>}
+                <span style={{ fontSize:12.5, fontWeight:800, color:"#1E3A8A" }}>
+                  {tch.name.toUpperCase()}&nbsp;(+91 {cc.contact})
+                </span>
+              </React.Fragment>
+            ) : null;
+          })}
+        </div>
+      )}
+
+      {/* ── Hours tracker — only subjects that have been assigned at least once ── */}
+      {currentSec && (() => {
+        const assignedSubjects = yearData.subjects.filter(s => hoursFor(currentSec, s.id) > 0);
+        if (assignedSubjects.length === 0) return null;
+        return (
+          <div style={{
+            display:"flex", gap:8, flexWrap:"wrap", alignItems:"center",
+            background:"#fff", borderRadius:10, padding:"10px 16px", border:"1px solid #E6E3DB",
+          }}>
+            <span style={{ fontSize:12, color:"#888", fontWeight:700, marginRight:2 }}>Weekly Hours:</span>
+            {assignedSubjects.map(s => {
+              const sc  = hoursFor(currentSec, s.id);
+              const tot = s.hoursPerWeek;
+              const ov  = sc > tot;
+              const dn  = sc === tot;
+              return (
+                <span key={s.id} style={{
+                  padding:"4px 10px", borderRadius:7, fontSize:11.5, fontWeight:700,
+                  display:"inline-flex", alignItems:"center", gap:4,
+                  background: ov ? "#FDEEEA" : dn ? "#E8F5D8" : "#F3F4F6",
+                  color:      ov ? "#8E3519" : dn ? "#356410" : "#666",
+                  border: "1px solid " + (ov ? "#F4C0AE" : dn ? "#BAD890" : "#E9EBF0"),
+                }}>
+                  {s.code}: {sc}/{tot}h
+                  {ov && <span style={{ fontSize:10 }}>&#9888;</span>}
+                  {dn && <span style={{ fontSize:10 }}>&#10003;</span>}
+                </span>
+              );
+            })}
+          </div>
+        );
+      })()}
+
+      {/* ── Timetable grid: DAYS as rows, TIME SLOTS as columns ── */}
+      <div style={{ overflowX:"auto", background:"#fff", borderRadius:14, border:"1px solid #E6E3DB", boxShadow:"0 1px 4px rgba(0,0,0,0.04)" }}>
+        <table style={{ borderCollapse:"collapse", tableLayout:"auto", width:"100%" }}>
+          <thead>
+            <tr style={{ background:"#FAFAFA", borderBottom:"2px solid #F2F1EC" }}>
+              <th style={{
+                width:60, padding:"10px 6px", fontSize:10, fontWeight:800, color:"#888",
+                textAlign:"center", textTransform:"uppercase", letterSpacing:"0.5px",
+                borderRight:"2px solid #E6E3DB",
+              }}>DAYS</th>
+              {yearData.timeSlots.map(slot => (
+                <th key={slot.id} style={{
+                  padding:"5px 4px", fontSize:9.5, fontWeight:700, color:"#555",
+                  textAlign:"center", borderLeft:"1px solid #F2F1EC", minWidth:80,
+                }}>
+                  <span style={{ display:"block", fontWeight:800, color:"#333", fontSize:10 }}>{slot.startTime}</span>
+                  <span style={{ display:"block", color:"#bbb", fontSize:9 }}>{slot.endTime}</span>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {DAYS.map(day => {
+              const rowCells = [];
+              const skipSet  = new Set();
+              for (let idx = 0; idx < yearData.timeSlots.length; idx++) {
+                const slot = yearData.timeSlots[idx];
+                if (skipSet.has(slot.id)) continue;
+                const cell   = getCell(yearId, currentSec, day, slot.id);
+                if (cell && cell.isContinued) { skipSet.add(slot.id); continue; }
+                const span   = (cell && cell.isPrimary && cell.spanCount) ? cell.spanCount : 1;
+                for (let k = 1; k < span; k++) {
+                  if (yearData.timeSlots[idx + k]) skipSet.add(yearData.timeSlots[idx + k].id);
+                }
+                const sub  = (cell && cell.subjectId) ? subjectById(cell.subjectId) : null;
+                const tch  = (cell && cell.teacherId) ? teacherById(cell.teacherId) : null;
+                const col  = getCellColor(cell, sub);
+                const isEd = editingCell && editingCell.secId === currentSec && editingCell.day === day && editingCell.slotId === slot.id;
+                const st   = cell ? SESSION_TYPES.find(s => s.value === (cell.sessionType || "theory")) : null;
+
+                rowCells.push(
+                  <td key={slot.id} colSpan={span}
+                    onClick={() => openCell(currentSec, day, slot.id)}
+                    style={{ padding:3, borderBottom:"1px solid #F2F1EC", borderLeft:"1px solid #F2F1EC", cursor:"pointer", verticalAlign:"top" }}>
+                    <div style={{
+                      minHeight:58, borderRadius:8, padding:"5px 7px",
+                      background: isEd ? "#EFF6FF" : (col ? col.bg : "#F9FAFB"),
+                      border: isEd ? "2px solid #1557A0" : (col ? "1.5px solid " + col.border : "1.5px solid transparent"),
+                      transition: "background .1s",
+                    }}>
+                      {cell && cell.subjectId && sub ? (
+                        <React.Fragment>
+                          <p style={{ margin:0, fontSize:10.5, fontWeight:900, color:col.text, lineHeight:1.1 }}>{sub.code}</p>
+                          <p style={{ margin:"2px 0 0", fontSize:9.5, color:col.text, opacity:.75, lineHeight:1.3 }}>
+                            {tch ? _ini(tch.name) : "\u2014"}
+                          </p>
+                          {st && st.value !== "theory" && (
+                            <p style={{ margin:"2px 0 0", fontSize:8, color:col.text, opacity:.65, fontWeight:700, lineHeight:1.2 }}>{st.label}</p>
+                          )}
+                        </React.Fragment>
+                      ) : cell && !cell.subjectId && cell.sessionType ? (
+                        <p style={{ margin:0, fontSize:9.5, fontWeight:700, color:col ? col.text : "#666", lineHeight:1.3 }}>
+                          {st ? st.label : cell.sessionType}
+                        </p>
+                      ) : (
+                        <span style={{ fontSize:16, color:"#ddd", fontWeight:300 }}>+</span>
+                      )}
+                    </div>
+                  </td>
+                );
+              }
+              return (
+                <tr key={day}>
+                  <td style={{
+                    background:"#FAFAFA", fontWeight:800, fontSize:11, color:"#555",
+                    padding:"0 8px", verticalAlign:"middle", textAlign:"center",
+                    borderBottom:"1px solid #F2F1EC", borderRight:"2px solid #E6E3DB", whiteSpace:"nowrap",
+                  }}>{DAY_SHORT[day]}</td>
+                  {rowCells}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {/* ── Cell Editor Panel ── */}
+      {editingCell && (() => {
+        const slot     = yearData.timeSlots.find(s => s.id === editingCell.slotId);
+        const slotIdx  = slotIndexOf(editingCell.slotId);
+        const endSlot  = yearData.timeSlots[slotIdx + (cellDraft.spanCount || 1) - 1];
+        const selSub   = cellDraft.subjectId ? subjectById(cellDraft.subjectId) : null;
+        const hasAlert = !!(hoursAlert || conflict !== "ok");
+
+        return (
+          <Card style={{ borderColor:"#D4DFF5", boxShadow:"0 2px 12px rgba(21,87,160,0.1)" }}>
+            <SectionHeader
+              title={"Assign \u00b7 " + editingCell.day + " \u00b7 " + (slot ? slot.startTime : "") + " \u2013 " + (endSlot ? endSlot.endTime : "")}
+              subtitle={"Spans " + (cellDraft.spanCount || 1) + " slot" + ((cellDraft.spanCount || 1) > 1 ? "s" : "")}
+            />
+
+            {/* Session type selector */}
+            <div style={{ marginBottom:16 }}>
+              <FieldLabel>Session Type</FieldLabel>
+              <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill,minmax(145px,1fr))", gap:8, marginTop:4 }}>
+                {SESSION_TYPES.map(st => {
+                  const active = cellDraft.sessionType === st.value;
+                  return (
+                    <button key={st.value} onClick={() => handleSessionTypeChange(st.value)} style={{
+                      padding:"8px 10px", borderRadius:9, cursor:"pointer", fontFamily:"inherit",
+                      textAlign:"left", fontSize:12,
+                      fontWeight: active ? 700 : 500,
+                      background: active ? st.bg : "#FAFAFA",
+                      border: "1.5px solid " + (active ? st.border : "#D1D5DB"),
+                      color:   active ? st.text : "#555",
+                      transition: "all .15s",
+                    }}>
+                      <span style={{ display:"block", fontWeight: active ? 800 : 600 }}>{st.label}</span>
+                      <span style={{ fontSize:10, opacity:.7, fontWeight:400 }}>default {st.defaultSpan} slot{st.defaultSpan > 1 ? "s" : ""}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Span count */}
+            <div style={{ marginBottom:16, display:"flex", alignItems:"center", gap:16 }}>
+              <div>
+                <FieldLabel>Duration (slots)</FieldLabel>
+                <input
+                  type="number" min={1} max={yearData.timeSlots.length}
+                  value={cellDraft.spanCount || 1}
+                  onChange={e => setCellDraft(d => ({ ...d, spanCount: Math.max(1, parseInt(e.target.value) || 1) }))}
+                  style={{ width:70, padding:"8px 10px", borderRadius:8, border:"1.5px solid #DDD9D0", fontSize:13.5, background:"#FAFAFA", outline:"none", fontFamily:"inherit" }}
+                />
+              </div>
+              <div style={{ fontSize:12, color:"#888", paddingTop:22 }}>
+                {(cellDraft.spanCount || 1) > 1
+                  ? "Slots " + (slotIdx + 1) + "\u2013" + (slotIdx + (cellDraft.spanCount || 1)) + (endSlot ? " (ends " + endSlot.endTime + ")" : "")
+                  : "Single slot"}
+              </div>
+            </div>
+
+            {/* Subject + Teacher — only for subject-linked sessions */}
+            {needsSubject(cellDraft.sessionType) && (
+              <div style={{ display:"flex", gap:16, flexWrap:"wrap", alignItems:"flex-end", marginBottom:hasAlert ? 0 : 4 }}>
+                <div style={{ minWidth:210 }}>
+                  <FieldLabel>Subject</FieldLabel>
+                  <AppSelect value={cellDraft.subjectId} onChange={handleSubjectChange}>
+                    <option value="">— Select subject —</option>
+                    {yearData.subjects.map(s => (
+                      <option key={s.id} value={s.id}>{s.name}{s.code ? ` (${s.code})` : ""}</option>
+                    ))}
+                  </AppSelect>
+                </div>
+                <div style={{ minWidth:240 }}>
+                  <FieldLabel>Teacher</FieldLabel>
+                  <AppSelect value={cellDraft.teacherId} onChange={handleTeacherChange} disabled={!cellDraft.subjectId}>
+                    <option value="">— Select teacher —</option>
+                    {(cellDraft.subjectId ? teachersForSub(cellDraft.subjectId) : (data.teachers||[])).map(t => (
+                      <option key={t.id} value={t.id}>{t.name}</option>
+                    ))}
+                  </AppSelect>
+                </div>
+              </div>
+            )}
+
+            {hoursAlert && <AlertBox type="block" message={hoursAlert} />}
+            {!hoursAlert && conflict === "warn" && (
+              <AlertBox type="warn" message={(teacherById(cellDraft.teacherId) ? teacherById(cellDraft.teacherId).name : "This teacher") + " is already assigned to 1 other section this slot — assigning here makes it 2 (maximum allowed)."} />
+            )}
+            {!hoursAlert && conflict === "block" && (
+              <AlertBox type="block" message={(teacherById(cellDraft.teacherId) ? teacherById(cellDraft.teacherId).name : "This teacher") + " is already teaching 2 sections at this slot — cannot assign to any more."} />
+            )}
+            {!hoursAlert && conflict === "block-other-year" && (
+              <AlertBox type="block" message={(teacherById(cellDraft.teacherId) ? teacherById(cellDraft.teacherId).name : "This teacher") + " is already assigned in another year at this day & slot. A teacher cannot teach across multiple years simultaneously."} />
+            )}
+
+            <div style={{ display:"flex", gap:9, marginTop:16 }}>
+              <Btn variant={conflict === "warn" ? "warn" : "primary"} onClick={saveCell} disabled={conflict === "block" || conflict === "block-other-year" || !!hoursAlert}>
+                {conflict === "warn" ? "Assign Anyway (2nd section)" : "Assign"}
+              </Btn>
+              <Btn variant="danger" onClick={clearCell}>Clear</Btn>
+              <Btn onClick={cancelEdit}>Cancel</Btn>
+            </div>
+
+            {selSub && currentSec && needsSubject(cellDraft.sessionType) && (
+              <div style={{ marginTop:14, paddingTop:12, borderTop:"1px solid #F2F1EC", fontSize:12.5, color:"#888", fontWeight:600 }}>
+                {selSub.code} this section:&nbsp;
+                <strong style={{ color:"#111" }}>{hoursFor(currentSec, selSub.id)}h / {selSub.hoursPerWeek}h</strong>
+                <span style={{ color:"#1E40AF", marginLeft:8, fontWeight:700 }}>+{cellDraft.spanCount || 1}h if confirmed</span>
+              </div>
+            )}
+          </Card>
+        );
+      })()}
+
+      {/* ── AI Generate Modal ── */}
+      <AIGenerateModal
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        data={data}
+        yearData={yearData}
+        yearId={yearId}
+        currentSec={currentSec}
+        applyAITimetable={applyAITimetable}
+      />
+
+    </div>
+  );
+}
+
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   MOUNT
+───────────────────────────────────────────────────────────────────────────── */
+const root = ReactDOM.createRoot(document.getElementById("root"));
+root.render(<TimetableApp />);
+</script>
+</body>
+</html>
